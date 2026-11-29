@@ -37,9 +37,9 @@ public class DefenseController {
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "Demande créée (ELIGIBLE ou PROVISIONAL_PENDING_CLEARANCE en repli)"),
             @ApiResponse(responseCode = "400", description = "Données d'entrée invalides"),
-            @ApiResponse(responseCode = "404", description = "Étudiant inconnu auprès du service de scolarité"),
+            @ApiResponse(responseCode = "404", description = "Étudiant inconnu auprès du service de scolarité (reason=STUDENT_NOT_FOUND)"),
             @ApiResponse(responseCode = "409", description = "Une demande existe déjà pour ce matricule"),
-            @ApiResponse(responseCode = "422", description = "Jury non distinct ou étudiant non éligible")
+            @ApiResponse(responseCode = "422", description = "Jury non distinct ou étudiant non éligible (reason=ADMIN_HOLD ou INSUFFICIENT_CREDITS)")
     })
     public ResponseEntity<DefenseResponseDto> create(@Valid @RequestBody DefenseRequestDto request) {
         DefenseResponseDto created = defenseService.create(request);
@@ -54,8 +54,8 @@ public class DefenseController {
     @Operation(summary = "Revérifier l'éligibilité d'une demande provisoire auprès de la scolarité")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Éligibilité confirmée (statut passé à ELIGIBLE)"),
-            @ApiResponse(responseCode = "404", description = "Demande ou étudiant introuvable"),
-            @ApiResponse(responseCode = "422", description = "Demande non provisoire ou étudiant non éligible"),
+            @ApiResponse(responseCode = "404", description = "Demande ou étudiant introuvable (reason=STUDENT_NOT_FOUND si étudiant inconnu)"),
+            @ApiResponse(responseCode = "422", description = "Demande non provisoire ou étudiant non éligible (reason=ADMIN_HOLD ou INSUFFICIENT_CREDITS)"),
             @ApiResponse(responseCode = "503", description = "Service de scolarité temporairement indisponible")
     })
     public ResponseEntity<DefenseResponseDto> recheckClearance(@PathVariable Long id) {

@@ -42,6 +42,16 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(StudentNotFoundException.class)
+    public ProblemDetail handleStudentNotFound(StudentNotFoundException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+        problem.setType(URI.create("https://juryopt.com/errors/not-found"));
+        problem.setTitle("Resource Not Found");
+        problem.setProperty("studentMatricule", ex.getStudentMatricule());
+        problem.setProperty("reason", "STUDENT_NOT_FOUND");
+        return problem;
+    }
+
     @ExceptionHandler(ResourceNotFoundException.class)
     public ProblemDetail handleNotFound(ResourceNotFoundException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
@@ -55,6 +65,21 @@ public class GlobalExceptionHandler {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
         problem.setType(URI.create("https://juryopt.com/errors/conflict"));
         problem.setTitle("Resource Conflict");
+        return problem;
+    }
+
+    @ExceptionHandler(EligibilityRejectedException.class)
+    public ProblemDetail handleEligibilityRejected(EligibilityRejectedException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.UNPROCESSABLE_ENTITY,
+                ex.getMessage()
+        );
+        problem.setType(URI.create("https://juryopt.com/errors/business-rule-violation"));
+        problem.setTitle("Business Rule Violation");
+        problem.setProperty("studentMatricule", ex.getStudentMatricule());
+        problem.setProperty("reason", ex.getReason());
+        problem.setProperty("creditsEarned", ex.getCreditsEarned());
+        problem.setProperty("requiredCredits", ex.getRequiredCredits());
         return problem;
     }
 
