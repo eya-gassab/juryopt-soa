@@ -1,6 +1,6 @@
 # JuryOpt — Plateforme SOA de planification des soutenances de PFE
 
-[![CI](https://github.com/<UTILISATEUR>/<DEPOT>/actions/workflows/ci.yml/badge.svg)](https://github.com/<UTILISATEUR>/<DEPOT>/actions/workflows/ci.yml)
+[![CI](https://github.com/eya-gassab/juryopt-soa/actions/workflows/ci.yml/badge.svg)](https://github.com/eya-gassab/juryopt-soa/actions/workflows/ci.yml)
 
 JuryOpt automatise la gestion et la planification des soutenances de Projets de Fin d'Études (PFE) au sein d'un établissement universitaire. Le système vérifie automatiquement l'éligibilité administrative et académique des étudiants, répartit les soutenances sur les créneaux et salles disponibles sans conflit de ressources, puis enregistre officiellement le planning validé. L'architecture repose sur des microservices découplés communiquant via REST, gRPC et SOAP derrière une passerelle unique.
 
