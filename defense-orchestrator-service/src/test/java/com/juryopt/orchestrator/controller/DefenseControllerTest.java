@@ -15,9 +15,11 @@ import com.juryopt.orchestrator.domain.DefenseStatus;
 import com.juryopt.orchestrator.dto.DefenseResponseDto;
 import com.juryopt.orchestrator.exception.BusinessRuleException;
 import com.juryopt.orchestrator.exception.DuplicateResourceException;
+import com.juryopt.orchestrator.exception.EligibilityRejectedException;
 import com.juryopt.orchestrator.exception.ExternalServiceUnavailableException;
 import com.juryopt.orchestrator.exception.GlobalExceptionHandler;
 import com.juryopt.orchestrator.exception.ResourceNotFoundException;
+import com.juryopt.orchestrator.exception.StudentNotFoundException;
 import com.juryopt.orchestrator.service.DefenseService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -90,14 +92,56 @@ class DefenseControllerTest {
     }
 
     @Test
-    void getDefenseById_whenMissing_shouldReturn404ProblemDetail() throws Exception {
+    void getDefenseById_whenMissing_shouldReturn404ProblemDetailWithoutReason() throws Exception {
         when(defenseService.findById(999L))
                 .thenThrow(new ResourceNotFoundException("Demande introuvable avec l'id 999"));
 
         mockMvc.perform(get("/api/v1/defenses/999"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.title").value("Resource Not Found"))
-                .andExpect(jsonPath("$.status").value(404));
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.reason").doesNotExist());
+    }
+
+    @Test
+    void postDefense_withEligibilityRejected_shouldReturn422WithReasonAndCredits() throws Exception {
+        when(defenseService.create(any()))
+                .thenThrow(new EligibilityRejectedException(
+                        "ETU-2026-005",
+                        "INSUFFICIENT_CREDITS",
+                        150,
+                        180,
+                        "Crédits insuffisants (150/180)"
+                ));
+
+        mockMvc.perform(post("/api/v1/defenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(VALID_PAYLOAD))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.title").value("Business Rule Violation"))
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.studentMatricule").value("ETU-2026-005"))
+                .andExpect(jsonPath("$.reason").value("INSUFFICIENT_CREDITS"))
+                .andExpect(jsonPath("$.creditsEarned").value(150))
+                .andExpect(jsonPath("$.requiredCredits").value(180));
+    }
+
+    @Test
+    void postDefense_withStudentNotFound_shouldReturn404WithReason() throws Exception {
+        when(defenseService.create(any()))
+                .thenThrow(new StudentNotFoundException(
+                        "ETU-2026-999",
+                        "Aucun dossier académique trouvé pour le matricule ETU-2026-999"
+                ));
+
+        mockMvc.perform(post("/api/v1/defenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(VALID_PAYLOAD))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.title").value("Resource Not Found"))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.studentMatricule").value("ETU-2026-999"))
+                .andExpect(jsonPath("$.reason").value("STUDENT_NOT_FOUND"));
     }
 
     @Test

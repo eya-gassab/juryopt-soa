@@ -11,8 +11,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.juryopt.orchestrator.client.RegistrarSoapClient.ClearanceResult;
-import com.juryopt.orchestrator.exception.BusinessRuleException;
-import com.juryopt.orchestrator.exception.ResourceNotFoundException;
+import com.juryopt.orchestrator.exception.EligibilityRejectedException;
+import com.juryopt.orchestrator.exception.StudentNotFoundException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.github.resilience4j.springboot3.circuitbreaker.autoconfigure.CircuitBreakerAutoConfiguration;
@@ -120,11 +120,51 @@ class RegistrarSoapClientResilienceTest {
 
         for (int i = 0; i < 6; i++) {
             assertThatThrownBy(() -> registrarSoapClient.verifyEligibility("ETU-2026-005"))
-                    .isInstanceOf(BusinessRuleException.class)
-                    .hasMessageContaining("150/180");
+                    .isInstanceOf(EligibilityRejectedException.class)
+                    .hasMessageContaining("150/180")
+                    .satisfies(ex -> {
+                        EligibilityRejectedException rejected = (EligibilityRejectedException) ex;
+                        assertThat(rejected.getStudentMatricule()).isEqualTo("ETU-2026-005");
+                        assertThat(rejected.getReason()).isEqualTo("INSUFFICIENT_CREDITS");
+                        assertThat(rejected.getCreditsEarned()).isEqualTo(150);
+                        assertThat(rejected.getRequiredCredits()).isEqualTo(180);
+                    });
         }
 
         verify(registrarWebServiceTemplate, times(6)).marshalSendAndReceive(any());
+        CircuitBreaker cb = circuitBreakerRegistry.circuitBreaker("registrarSoap");
+        assertThat(cb.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+        assertThat(cb.getMetrics().getNumberOfFailedCalls()).isZero();
+    }
+
+    @Test
+    void verifyEligibility_onAdminHoldFault_shouldThrowEligibilityRejectedWithoutFallback() {
+        String adminHoldXml = """
+                <AcademicIneligibilityFault xmlns="http://juryopt.com/registrar">
+                  <studentMatricule>ETU-2026-019</studentMatricule>
+                  <reason>ADMIN_HOLD</reason>
+                  <creditsEarned>180</creditsEarned>
+                  <requiredCredits>180</requiredCredits>
+                  <message>Blocage administratif en cours</message>
+                </AcademicIneligibilityFault>
+                """;
+        when(registrarWebServiceTemplate.marshalSendAndReceive(any()))
+                .thenAnswer(inv -> {
+                    throw mockClientFault(adminHoldXml);
+                });
+
+        assertThatThrownBy(() -> registrarSoapClient.verifyEligibility("ETU-2026-019"))
+                .isInstanceOf(EligibilityRejectedException.class)
+                .hasMessage("Blocage administratif en cours")
+                .satisfies(ex -> {
+                    EligibilityRejectedException rejected = (EligibilityRejectedException) ex;
+                    assertThat(rejected.getStudentMatricule()).isEqualTo("ETU-2026-019");
+                    assertThat(rejected.getReason()).isEqualTo("ADMIN_HOLD");
+                    assertThat(rejected.getCreditsEarned()).isEqualTo(180);
+                    assertThat(rejected.getRequiredCredits()).isEqualTo(180);
+                });
+
+        verify(registrarWebServiceTemplate, times(1)).marshalSendAndReceive(any());
         CircuitBreaker cb = circuitBreakerRegistry.circuitBreaker("registrarSoap");
         assertThat(cb.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
         assertThat(cb.getMetrics().getNumberOfFailedCalls()).isZero();
@@ -142,12 +182,17 @@ class RegistrarSoapClientResilienceTest {
         when(registrarWebServiceTemplate.marshalSendAndReceive(any())).thenThrow(notFoundFault);
 
         assertThatThrownBy(() -> registrarSoapClient.verifyEligibility("ETU-2026-999"))
-                .isInstanceOf(ResourceNotFoundException.class)
-                .hasMessageContaining("ETU-2026-999");
+                .isInstanceOf(StudentNotFoundException.class)
+                .hasMessageContaining("ETU-2026-999")
+                .satisfies(ex -> {
+                    StudentNotFoundException notFound = (StudentNotFoundException) ex;
+                    assertThat(notFound.getStudentMatricule()).isEqualTo("ETU-2026-999");
+                });
 
         verify(registrarWebServiceTemplate, times(1)).marshalSendAndReceive(any());
-        assertThat(circuitBreakerRegistry.circuitBreaker("registrarSoap").getState())
-                .isEqualTo(CircuitBreaker.State.CLOSED);
+        CircuitBreaker cb = circuitBreakerRegistry.circuitBreaker("registrarSoap");
+        assertThat(cb.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+        assertThat(cb.getMetrics().getNumberOfFailedCalls()).isZero();
     }
 
     @Test
