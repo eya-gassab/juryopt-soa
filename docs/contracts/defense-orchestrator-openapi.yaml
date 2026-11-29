@@ -282,26 +282,27 @@ paths:
               $ref: "#/components/schemas/DefenseRequestDto"
         required: true
       responses:
+        "404":
+          description: Étudiant inconnu auprès du service de scolarité (reason=STUDENT_NOT_FOUND)
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/DefenseResponseDto"
+        "422":
+          description: Jury non distinct ou étudiant non éligible (reason=ADMIN_HOLD
+            ou INSUFFICIENT_CREDITS)
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/DefenseResponseDto"
         "400":
           description: Données d'entrée invalides
           content:
             '*/*':
               schema:
                 $ref: "#/components/schemas/DefenseResponseDto"
-        "404":
-          description: Étudiant inconnu auprès du service de scolarité
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/DefenseResponseDto"
         "409":
           description: Une demande existe déjà pour ce matricule
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/DefenseResponseDto"
-        "422":
-          description: Jury non distinct ou étudiant non éligible
           content:
             '*/*':
               schema:
@@ -327,26 +328,28 @@ paths:
           type: integer
           format: int64
       responses:
-        "404":
-          description: Demande ou étudiant introuvable
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/DefenseResponseDto"
         "200":
           description: Éligibilité confirmée (statut passé à ELIGIBLE)
           content:
             '*/*':
               schema:
                 $ref: "#/components/schemas/DefenseResponseDto"
-        "503":
-          description: Service de scolarité temporairement indisponible
+        "404":
+          description: Demande ou étudiant introuvable (reason=STUDENT_NOT_FOUND si
+            étudiant inconnu)
           content:
             '*/*':
               schema:
                 $ref: "#/components/schemas/DefenseResponseDto"
         "422":
-          description: Demande non provisoire ou étudiant non éligible
+          description: Demande non provisoire ou étudiant non éligible (reason=ADMIN_HOLD
+            ou INSUFFICIENT_CREDITS)
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/DefenseResponseDto"
+        "503":
+          description: Service de scolarité temporairement indisponible
           content:
             '*/*':
               schema:
