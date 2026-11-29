@@ -10,6 +10,8 @@ tags:
   description: Gestion des demandes de soutenance de PFE et vérification d'éligibilité
 - name: Slots
   description: Gestion des créneaux et salles disponibles
+- name: Enseignants
+  description: Gestion des enseignants et de leurs indisponibilités
 - name: Schedules
   description: "Optimisation gRPC, évaluation de conflits et publication officielle\
     \ SOAP"
@@ -108,6 +110,127 @@ paths:
           description: Demande introuvable
         "422":
           description: Impossible de supprimer une demande SCHEDULED/PUBLISHED
+  /api/v1/teachers:
+    get:
+      tags:
+      - Enseignants
+      summary: Lister les enseignants
+      description: Retourne la liste des enseignants triée par code croissant.
+      operationId: getAllTeachers
+      responses:
+        "200":
+          description: Liste des enseignants récupérée
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TeacherResponseDto"
+    post:
+      tags:
+      - Enseignants
+      summary: Créer un enseignant
+      description: Enregistre une nouvelle fiche enseignant.
+      operationId: createTeacher
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TeacherRequestDto"
+        required: true
+      responses:
+        "201":
+          description: Enseignant créé
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/TeacherResponseDto"
+        "400":
+          description: Données d'entrée invalides
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/TeacherResponseDto"
+        "409":
+          description: Code enseignant déjà existant
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/TeacherResponseDto"
+  /api/v1/teachers/{code}/unavailabilities:
+    get:
+      tags:
+      - Enseignants
+      summary: Lister les indisponibilités d'un enseignant
+      description: Retourne les indisponibilités d'un enseignant triées par code de
+        créneau croissant.
+      operationId: getUnavailabilities
+      parameters:
+      - name: code
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "404":
+          description: Enseignant introuvable
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UnavailabilityResponseDto"
+        "200":
+          description: Liste des indisponibilités récupérée
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UnavailabilityResponseDto"
+    post:
+      tags:
+      - Enseignants
+      summary: Ajouter une indisponibilité
+      description: Déclare un créneau d'indisponibilité pour un enseignant donné.
+      operationId: addUnavailability
+      parameters:
+      - name: code
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UnavailabilityRequestDto"
+        required: true
+      responses:
+        "400":
+          description: Format de créneau invalide
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/UnavailabilityResponseDto"
+        "404":
+          description: Enseignant introuvable
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/UnavailabilityResponseDto"
+        "201":
+          description: Indisponibilité créée
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/UnavailabilityResponseDto"
+        "409":
+          description: Indisponibilité déjà déclarée pour ce créneau
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/UnavailabilityResponseDto"
   /api/v1/slots:
     get:
       tags:
@@ -354,6 +477,56 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/DefenseResponseDto"
+  /api/v1/teachers/{code}:
+    get:
+      tags:
+      - Enseignants
+      summary: Consulter un enseignant
+      description: Retourne la fiche d'un enseignant à partir de son code.
+      operationId: getTeacherByCode
+      parameters:
+      - name: code
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "404":
+          description: Enseignant introuvable
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/TeacherResponseDto"
+        "200":
+          description: Enseignant trouvé
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/TeacherResponseDto"
+  /api/v1/teachers/{code}/unavailabilities/{id}:
+    delete:
+      tags:
+      - Enseignants
+      summary: Supprimer une indisponibilité
+      description: Supprime une indisponibilité appartenant à l'enseignant indiqué.
+      operationId: deleteUnavailability
+      parameters:
+      - name: code
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "204":
+          description: Indisponibilité supprimée
+        "404":
+          description: Enseignant ou indisponibilité introuvable
 components:
   schemas:
     DefenseRequestDto:
@@ -427,6 +600,81 @@ components:
           type: string
         assignedRoomCode:
           type: string
+    TeacherRequestDto:
+      required:
+      - code
+      - fullName
+      type: object
+      properties:
+        code:
+          pattern: "^PROF-\\d{2,4}$"
+          type: string
+          description: Code unique de l'enseignant
+          example: PROF-01
+        fullName:
+          maxLength: 120
+          minLength: 0
+          type: string
+          description: Nom complet de l'enseignant
+          example: Sami Trabelsi
+        email:
+          maxLength: 120
+          minLength: 0
+          type: string
+          description: Adresse e-mail professionnelle optionnelle
+          nullable: true
+          example: sami.trabelsi@fsm-demo.example
+      description: Requête de création d'un enseignant
+    TeacherResponseDto:
+      type: object
+      properties:
+        id:
+          type: integer
+          description: Identifiant technique
+          format: int64
+          example: 1
+        code:
+          type: string
+          description: Code unique de l'enseignant
+          example: PROF-01
+        fullName:
+          type: string
+          description: Nom complet de l'enseignant
+          example: Sami Trabelsi
+        email:
+          type: string
+          description: Adresse e-mail de l'enseignant
+          nullable: true
+          example: sami.trabelsi@fsm-demo.example
+      description: Réponse représentant un enseignant
+    UnavailabilityRequestDto:
+      required:
+      - slotCode
+      type: object
+      properties:
+        slotCode:
+          pattern: "^\\d{4}-\\d{2}-\\d{2}_\\d{2}:\\d{2}$"
+          type: string
+          description: Code du créneau horaire
+          example: 2026-12-08_09:00
+      description: Requête de déclaration d'une indisponibilité pour un créneau horaire
+    UnavailabilityResponseDto:
+      type: object
+      properties:
+        id:
+          type: integer
+          description: Identifiant de l'indisponibilité
+          format: int64
+          example: 10
+        teacherCode:
+          type: string
+          description: Code de l'enseignant
+          example: PROF-01
+        slotCode:
+          type: string
+          description: Code du créneau horaire
+          example: 2026-12-08_09:00
+      description: Réponse représentant une indisponibilité d'enseignant
     SlotRequestDto:
       required:
       - roomCode
