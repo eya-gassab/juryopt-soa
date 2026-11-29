@@ -10,8 +10,10 @@ import com.juryopt.orchestrator.client.soap.gen.VerifyStudentEligibilityResponse
 import com.juryopt.orchestrator.exception.BusinessRuleException;
 import com.juryopt.orchestrator.exception.DuplicateRegistrationFaultException;
 import com.juryopt.orchestrator.exception.DuplicateResourceException;
+import com.juryopt.orchestrator.exception.EligibilityRejectedException;
 import com.juryopt.orchestrator.exception.ExternalServiceUnavailableException;
 import com.juryopt.orchestrator.exception.ResourceNotFoundException;
+import com.juryopt.orchestrator.exception.StudentNotFoundException;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.retry.annotation.Retry;
 import java.util.Iterator;
@@ -167,10 +169,19 @@ public class RegistrarSoapClient {
                 try {
                     Object unmarshalled = registrarMarshaller.unmarshal(entry.getSource());
                     if (unmarshalled instanceof StudentNotFoundFault fault) {
-                        return new ResourceNotFoundException(fault.getMessage());
+                        return new StudentNotFoundException(
+                                fault.getStudentMatricule(),
+                                fault.getMessage()
+                        );
                     }
                     if (unmarshalled instanceof AcademicIneligibilityFault fault) {
-                        return new BusinessRuleException(fault.getMessage());
+                        return new EligibilityRejectedException(
+                                fault.getStudentMatricule(),
+                                fault.getReason(),
+                                fault.getCreditsEarned(),
+                                fault.getRequiredCredits(),
+                                fault.getMessage()
+                        );
                     }
                     if (unmarshalled instanceof DuplicateRegistrationFault fault) {
                         return new DuplicateRegistrationFaultException(
