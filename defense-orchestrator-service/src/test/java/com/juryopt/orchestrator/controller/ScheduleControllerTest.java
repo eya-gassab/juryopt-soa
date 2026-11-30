@@ -2,6 +2,7 @@ package com.juryopt.orchestrator.controller;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -14,6 +15,7 @@ import com.juryopt.orchestrator.dto.ProposedAssignmentDto;
 import com.juryopt.orchestrator.dto.PublishedDefenseDto;
 import com.juryopt.orchestrator.dto.ScheduleEvaluationResponseDto;
 import com.juryopt.orchestrator.dto.SchedulePublicationResponseDto;
+import com.juryopt.orchestrator.dto.ScheduleSummaryDto;
 import com.juryopt.orchestrator.exception.BusinessRuleException;
 import com.juryopt.orchestrator.exception.ExternalServiceUnavailableException;
 import com.juryopt.orchestrator.exception.GlobalExceptionHandler;
@@ -37,6 +39,32 @@ class ScheduleControllerTest {
 
     @MockBean
     private ScheduleWorkflowService scheduleWorkflowService;
+
+    @Test
+    void getSchedules_shouldReturnOrderedList() throws Exception {
+        ScheduleSummaryDto newest = new ScheduleSummaryDto(
+                2L, LocalDateTime.of(2026, 11, 30, 10, 0), ScheduleStatus.DRAFT, 3, 1, 0.2
+        );
+        ScheduleSummaryDto older = new ScheduleSummaryDto(
+                1L, LocalDateTime.of(2026, 11, 29, 10, 0), ScheduleStatus.PUBLISHED, 3, 0, 0.1
+        );
+        when(scheduleWorkflowService.listSchedules()).thenReturn(List.of(newest, older));
+
+        mockMvc.perform(get("/api/v1/schedules"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(2))
+                .andExpect(jsonPath("$[0].status").value("DRAFT"))
+                .andExpect(jsonPath("$[1].id").value(1));
+    }
+
+    @Test
+    void getSchedules_whenEmpty_shouldReturn200EmptyArray() throws Exception {
+        when(scheduleWorkflowService.listSchedules()).thenReturn(List.of());
+
+        mockMvc.perform(get("/api/v1/schedules"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+    }
 
     @Test
     void postOptimizationRuns_shouldReturn201WithSteps() throws Exception {

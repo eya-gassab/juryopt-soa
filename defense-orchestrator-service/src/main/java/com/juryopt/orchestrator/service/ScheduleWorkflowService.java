@@ -17,6 +17,7 @@ import com.juryopt.orchestrator.dto.PublishedDefenseDto;
 import com.juryopt.orchestrator.dto.ScheduleEvaluationRequestDto;
 import com.juryopt.orchestrator.dto.ScheduleEvaluationResponseDto;
 import com.juryopt.orchestrator.dto.SchedulePublicationResponseDto;
+import com.juryopt.orchestrator.dto.ScheduleSummaryDto;
 import com.juryopt.orchestrator.exception.BusinessRuleException;
 import com.juryopt.orchestrator.exception.DuplicateRegistrationFaultException;
 import com.juryopt.orchestrator.exception.DuplicateResourceException;
@@ -30,6 +31,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ScheduleWorkflowService {
@@ -55,6 +57,13 @@ public class ScheduleWorkflowService {
         this.persistenceService = persistenceService;
         this.optimizerGrpcClient = optimizerGrpcClient;
         this.registrarSoapClient = registrarSoapClient;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ScheduleSummaryDto> listSchedules() {
+        return scheduleRepository.findAllByOrderByIdDesc().stream()
+                .map(ScheduleSummaryDto::from)
+                .toList();
     }
 
     public OptimizationRunResponseDto runOptimization() {

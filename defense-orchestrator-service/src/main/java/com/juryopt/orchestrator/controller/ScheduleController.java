@@ -4,14 +4,17 @@ import com.juryopt.orchestrator.dto.OptimizationRunResponseDto;
 import com.juryopt.orchestrator.dto.ScheduleEvaluationRequestDto;
 import com.juryopt.orchestrator.dto.ScheduleEvaluationResponseDto;
 import com.juryopt.orchestrator.dto.SchedulePublicationResponseDto;
+import com.juryopt.orchestrator.dto.ScheduleSummaryDto;
 import com.juryopt.orchestrator.service.ScheduleWorkflowService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -27,6 +30,13 @@ public class ScheduleController {
 
     public ScheduleController(ScheduleWorkflowService scheduleWorkflowService) {
         this.scheduleWorkflowService = scheduleWorkflowService;
+    }
+
+    @GetMapping
+    @Operation(summary = "Lister les plannings du plus récent au plus ancien")
+    @ApiResponse(responseCode = "200", description = "Liste des plannings retournée")
+    public ResponseEntity<List<ScheduleSummaryDto>> listSchedules() {
+        return ResponseEntity.ok(scheduleWorkflowService.listSchedules());
     }
 
     @PostMapping("/optimization-runs")
