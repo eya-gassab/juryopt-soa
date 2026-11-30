@@ -100,6 +100,14 @@ public class DefenseService {
     }
 
     @Transactional(readOnly = true)
+    public List<DefenseResponseDto> findByMatricule(String matricule) {
+        return defenseRepository.findByStudentMatricule(matricule)
+                .map(DefenseResponseDto::from)
+                .map(List::of)
+                .orElseGet(List::of);
+    }
+
+    @Transactional(readOnly = true)
     public DefenseResponseDto findById(Long id) {
         return DefenseResponseDto.from(getOrThrow(id));
     }
