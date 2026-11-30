@@ -54,4 +54,6 @@ public class DefenseSchedule {
     public double getBalanceScore() { return balanceScore; }
 
     public void setStatus(ScheduleStatus status) { this.status = status; }
+
+    public void setConflictCount(int conflictCount) { this.conflictCount = conflictCount; }
 }
