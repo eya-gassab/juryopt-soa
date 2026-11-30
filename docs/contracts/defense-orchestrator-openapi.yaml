@@ -6,6 +6,8 @@ servers:
 - url: http://localhost:8080
   description: Generated server url
 tags:
+- name: Defense Assignments
+  description: Affectation et déplacement manuel d'une soutenance
 - name: Defenses
   description: Gestion des demandes de soutenance de PFE et vérification d'éligibilité
 - name: Slots
@@ -95,7 +97,7 @@ paths:
       tags:
       - Defenses
       summary: Supprimer une demande de soutenance
-      operationId: delete
+      operationId: delete_1
       parameters:
       - name: id
         in: path
@@ -110,6 +112,57 @@ paths:
           description: Demande introuvable
         "422":
           description: Impossible de supprimer une demande SCHEDULED/PUBLISHED
+  /api/v1/defenses/{id}/assignment:
+    put:
+      tags:
+      - Defense Assignments
+      summary: Affecter ou déplacer une soutenance vers un créneau et une salle
+      operationId: assign
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssignmentRequestDto"
+        required: true
+      responses:
+        "400":
+          description: Données d'entrée invalides
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/AssignmentResponseDto"
+        "422":
+          description: "Statut invalide, créneau indisponible, enseignant indisponible\
+            \ ou conflit sur la demande"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/AssignmentResponseDto"
+        "200":
+          description: Affectation enregistrée
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/AssignmentResponseDto"
+        "503":
+          description: Service d'optimisation gRPC indisponible
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/AssignmentResponseDto"
+        "404":
+          description: Demande ou créneau introuvable
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/AssignmentResponseDto"
   /api/v1/teachers:
     get:
       tags:
@@ -276,6 +329,31 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/SlotResponseDto"
+  /api/v1/slots/batches:
+    post:
+      tags:
+      - Slots
+      summary: "Générer un lot de créneaux à partir de dates, horaires et salles"
+      operationId: createBatch
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SlotBatchRequestDto"
+        required: true
+      responses:
+        "201":
+          description: Lot généré avec statistiques de création et doublons ignorés
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/SlotBatchResponseDto"
+        "400":
+          description: Paramètres invalides ou limites dépassées
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/SlotBatchResponseDto"
   /api/v1/schedules/{id}/publications:
     post:
       tags:
@@ -382,8 +460,14 @@ paths:
     get:
       tags:
       - Defenses
-      summary: Lister toutes les demandes de soutenance
+      summary: Lister toutes les demandes de soutenance ou filtrer par matricule
       operationId: findAll_1
+      parameters:
+      - name: matricule
+        in: query
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           description: Liste des demandes retournée
@@ -503,6 +587,21 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/TeacherResponseDto"
+  /api/v1/schedules:
+    get:
+      tags:
+      - Schedules
+      summary: Lister les plannings du plus récent au plus ancien
+      operationId: listSchedules
+      responses:
+        "200":
+          description: Liste des plannings retournée
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ScheduleSummaryDto"
   /api/v1/teachers/{code}/unavailabilities/{id}:
     delete:
       tags:
@@ -527,6 +626,26 @@ paths:
           description: Indisponibilité supprimée
         "404":
           description: Enseignant ou indisponibilité introuvable
+  /api/v1/slots/{id}:
+    delete:
+      tags:
+      - Slots
+      summary: Supprimer un créneau
+      operationId: delete
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "204":
+          description: Créneau supprimé
+        "422":
+          description: Créneau déjà affecté à une demande SCHEDULED ou PUBLISHED
+        "404":
+          description: Créneau introuvable
 components:
   schemas:
     DefenseRequestDto:
@@ -600,6 +719,42 @@ components:
           type: string
         assignedRoomCode:
           type: string
+    AssignmentRequestDto:
+      required:
+      - roomCode
+      - slotCode
+      type: object
+      properties:
+        slotCode:
+          pattern: "^\\d{4}-\\d{2}-\\d{2}_\\d{2}:\\d{2}$"
+          type: string
+          example: 2026-12-08_09:00
+        roomCode:
+          pattern: "^[A-Z]+-[A-Z0-9]+$"
+          type: string
+          example: SALLE-A1
+    AssignmentResponseDto:
+      type: object
+      properties:
+        defense:
+          $ref: "#/components/schemas/DefenseResponseDto"
+        remainingConflicts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConflictDto"
+    ConflictDto:
+      type: object
+      properties:
+        type:
+          type: string
+        slotCode:
+          type: string
+        resourceCode:
+          type: string
+        requestIds:
+          type: array
+          items:
+            type: string
     TeacherRequestDto:
       required:
       - code
@@ -705,6 +860,62 @@ components:
           type: string
         available:
           type: boolean
+    SlotBatchRequestDto:
+      required:
+      - dates
+      - rooms
+      - times
+      type: object
+      properties:
+        dates:
+          maxItems: 31
+          minItems: 0
+          type: array
+          example:
+          - 2026-12-08
+          - 2026-12-09
+          items:
+            type: string
+            example: "[\"2026-12-08\",\"2026-12-09\"]"
+        times:
+          maxItems: 24
+          minItems: 0
+          type: array
+          example:
+          - 09:00
+          - 10:00
+          items:
+            type: string
+            example: "[\"09:00\",\"10:00\"]"
+        rooms:
+          maxItems: 20
+          minItems: 0
+          type: array
+          example:
+          - SALLE-A1
+          - SALLE-A2
+          items:
+            type: string
+            example: "[\"SALLE-A1\",\"SALLE-A2\"]"
+    SlotBatchResponseDto:
+      type: object
+      properties:
+        requested:
+          type: integer
+          format: int32
+          example: 8
+        created:
+          type: integer
+          format: int32
+          example: 6
+        skipped:
+          type: integer
+          format: int32
+          example: 2
+        slots:
+          type: array
+          items:
+            $ref: "#/components/schemas/SlotResponseDto"
     PublishedDefenseDto:
       type: object
       properties:
@@ -831,19 +1042,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProposedAssignmentDto"
-    ConflictDto:
-      type: object
-      properties:
-        type:
-          type: string
-        slotCode:
-          type: string
-        resourceCode:
-          type: string
-        requestIds:
-          type: array
-          items:
-            type: string
     ScheduleEvaluationResponseDto:
       type: object
       properties:
@@ -856,3 +1054,32 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ConflictDto"
+    ScheduleSummaryDto:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        createdAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          example: DRAFT
+          enum:
+          - DRAFT
+          - UNOPTIMIZED_FALLBACK
+          - PUBLISHED
+        totalAssigned:
+          type: integer
+          format: int32
+          example: 5
+        conflictCount:
+          type: integer
+          format: int32
+          example: 1
+        balanceScore:
+          type: number
+          format: double
+          example: 0.25
