@@ -6,6 +6,7 @@ import com.juryopt.optimizer.engine.JuryPlanner;
 import com.juryopt.optimizer.engine.JuryPlanner.DefenseSpec;
 import com.juryopt.optimizer.engine.JuryPlanner.Plan;
 import com.juryopt.optimizer.engine.JuryPlanner.Placement;
+import com.juryopt.optimizer.engine.JuryPlanner.Previous;
 import com.juryopt.optimizer.engine.JuryPlanner.SlotSpec;
 import com.juryopt.optimizer.engine.JuryPlanner.Snapshot;
 import com.juryopt.optimizer.engine.JuryPlanner.TeacherSpec;
@@ -90,11 +91,7 @@ public class ScheduleOptimizerGrpcService extends ScheduleOptimizerGrpc.Schedule
 
         try {
             List<DefenseSpec> defenses = request.getDefensesList().stream()
-                    .map(d -> new DefenseSpec(
-                            d.getRequestId(),
-                            d.getSupervisorCode(),
-                            d.getPresidentCode(),
-                            d.getRapporteurCode()))
+                    .map(this::toDefenseSpec)
                     .toList();
 
             List<SlotSpec> slots = request.getSlotsList().stream()
@@ -179,6 +176,22 @@ public class ScheduleOptimizerGrpcService extends ScheduleOptimizerGrpc.Schedule
                     .withDescription("Erreur lors de l'optimisation : " + e.getMessage())
                     .asRuntimeException());
         }
+    }
+
+    private DefenseSpec toDefenseSpec(DefenseItem item) {
+        Previous previous = !item.getPreferredSlotCode().isBlank() && !item.getPreferredRoomCode().isBlank()
+                ? new Previous(
+                item.getPreferredSlotCode(),
+                item.getPreferredRoomCode(),
+                item.getPreferredPresidentCode(),
+                item.getPreferredRapporteurCode())
+                : null;
+        return new DefenseSpec(
+                item.getRequestId(),
+                item.getSupervisorCode(),
+                item.getPresidentCode(),
+                item.getRapporteurCode(),
+                previous);
     }
 
     private List<ProposedAssignment> toProposedAssignments(List<Placement> placements) {

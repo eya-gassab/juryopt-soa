@@ -15,7 +15,6 @@ service ScheduleOptimizer {
   //           FAILED_PRECONDITION (planning infaisable ou moins de créneaux que de soutenances).
   rpc OptimizeSchedule(OptimizeScheduleRequest) returns (stream OptimizationProgress);
 }
-
 // ---------- Types communs ----------
 
 message ProposedAssignment {
@@ -57,6 +56,10 @@ message DefenseItem {
   string supervisor_code = 2;
   string president_code = 3;         // vide = « à composer »
   string rapporteur_code = 4;        // vide = « à composer »
+  string preferred_slot_code = 5;    // vide = pas d'affectation précédente
+  string preferred_room_code = 6;    // vide = pas d'affectation précédente
+  string preferred_president_code = 7;
+  string preferred_rapporteur_code = 8;
 }
 
 message SlotItem {

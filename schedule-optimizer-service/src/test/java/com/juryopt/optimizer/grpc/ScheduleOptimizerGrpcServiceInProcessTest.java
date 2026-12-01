@@ -419,6 +419,155 @@ class ScheduleOptimizerGrpcServiceInProcessTest {
         verifyNoInteractions(runRepository);
     }
 
+    // ---------- Tests de replanification stable (Previous) ----------
+
+    @Test
+    void optimizeSchedule_withValidPreviousAssignments_shouldKeepScheduleUnchanged() {
+        OptimizeScheduleRequest request = OptimizeScheduleRequest.newBuilder()
+                .addDefenses(defenseWithPrevious("1", "PROF-01", "", "",
+                        "2026-12-08_10:00", "SALLE-A2", "PROF-02", "PROF-03"))
+                .addDefenses(defenseWithPrevious("2", "PROF-04", "", "",
+                        "2026-12-08_09:00", "SALLE-A1", "PROF-05", "PROF-06"))
+                .addSlots(slot("2026-12-08_09:00", "SALLE-A1"))
+                .addSlots(slot("2026-12-08_09:00", "SALLE-A2"))
+                .addSlots(slot("2026-12-08_10:00", "SALLE-A1"))
+                .addSlots(slot("2026-12-08_10:00", "SALLE-A2"))
+                .addTeachers(teacher("PROF-01"))
+                .addTeachers(teacher("PROF-02"))
+                .addTeachers(teacher("PROF-03"))
+                .addTeachers(teacher("PROF-04"))
+                .addTeachers(teacher("PROF-05"))
+                .addTeachers(teacher("PROF-06"))
+                .build();
+
+        List<OptimizationProgress> progressEvents = collectProgress(request);
+        OptimizationProgress completed = progressEvents.get(progressEvents.size() - 1);
+
+        assertThat(completed.getConflictCount()).isZero();
+        assertThat(completed.getAssignmentsList())
+                .extracting(
+                        ProposedAssignment::getRequestId,
+                        ProposedAssignment::getSlotCode,
+                        ProposedAssignment::getRoomCode,
+                        ProposedAssignment::getPresidentCode,
+                        ProposedAssignment::getRapporteurCode)
+                .containsExactlyInAnyOrder(
+                        tuple("1", "2026-12-08_10:00", "SALLE-A2", "PROF-02", "PROF-03"),
+                        tuple("2", "2026-12-08_09:00", "SALLE-A1", "PROF-05", "PROF-06")
+                );
+    }
+
+    @Test
+    void optimizeSchedule_whenPreviousJurorBecomesUnavailable_shouldOnlyUpdateAffectedDefense() {
+        OptimizeScheduleRequest request = OptimizeScheduleRequest.newBuilder()
+                .addDefenses(defenseWithPrevious("1", "PROF-01", "", "",
+                        "2026-12-08_09:00", "SALLE-A1", "PROF-02", "PROF-03"))
+                .addDefenses(defenseWithPrevious("2", "PROF-04", "", "",
+                        "2026-12-08_10:00", "SALLE-A2", "PROF-05", "PROF-06"))
+                .addSlots(slot("2026-12-08_09:00", "SALLE-A1"))
+                .addSlots(slot("2026-12-08_10:00", "SALLE-A2"))
+                .addTeachers(teacher("PROF-01"))
+                .addTeachers(teacher("PROF-02", "2026-12-08_09:00"))
+                .addTeachers(teacher("PROF-03"))
+                .addTeachers(teacher("PROF-04"))
+                .addTeachers(teacher("PROF-05"))
+                .addTeachers(teacher("PROF-06"))
+                .addTeachers(teacher("PROF-07"))
+                .build();
+
+        List<OptimizationProgress> progressEvents = collectProgress(request);
+        OptimizationProgress completed = progressEvents.get(progressEvents.size() - 1);
+
+        assertThat(completed.getConflictCount()).isZero();
+
+        ProposedAssignment defense1 = completed.getAssignmentsList().stream()
+                .filter(a -> "1".equals(a.getRequestId()))
+                .findFirst()
+                .orElseThrow();
+        ProposedAssignment defense2 = completed.getAssignmentsList().stream()
+                .filter(a -> "2".equals(a.getRequestId()))
+                .findFirst()
+                .orElseThrow();
+
+        // La soutenance 2 n'est pas touchée : elle reste identique.
+        assertThat(defense2.getSlotCode()).isEqualTo("2026-12-08_10:00");
+        assertThat(defense2.getRoomCode()).isEqualTo("SALLE-A2");
+        assertThat(defense2.getPresidentCode()).isEqualTo("PROF-05");
+        assertThat(defense2.getRapporteurCode()).isEqualTo("PROF-06");
+
+        // La soutenance 1 remplace PROF-02 (désisté sur 09:00) sans conflit.
+        assertThat(defense1.getSlotCode()).isEqualTo("2026-12-08_09:00");
+        assertThat(defense1.getRoomCode()).isEqualTo("SALLE-A1");
+        assertThat(defense1.getPresidentCode()).isNotEqualTo("PROF-02");
+        assertThat(defense1.getRapporteurCode()).isEqualTo("PROF-03");
+    }
+
+    @Test
+    void optimizeSchedule_withNewDefenseWithoutPreference_shouldKeepPreviousAndPlaceNewDefense() {
+        OptimizeScheduleRequest request = OptimizeScheduleRequest.newBuilder()
+                .addDefenses(defenseWithPrevious("1", "PROF-01", "", "",
+                        "2026-12-08_10:00", "SALLE-A2", "PROF-02", "PROF-03"))
+                .addDefenses(defense("2", "PROF-04", "", ""))
+                .addSlots(slot("2026-12-08_09:00", "SALLE-A1"))
+                .addSlots(slot("2026-12-08_10:00", "SALLE-A2"))
+                .addTeachers(teacher("PROF-01"))
+                .addTeachers(teacher("PROF-02"))
+                .addTeachers(teacher("PROF-03"))
+                .addTeachers(teacher("PROF-04"))
+                .addTeachers(teacher("PROF-05"))
+                .addTeachers(teacher("PROF-06"))
+                .build();
+
+        List<OptimizationProgress> progressEvents = collectProgress(request);
+        OptimizationProgress completed = progressEvents.get(progressEvents.size() - 1);
+
+        assertThat(completed.getConflictCount()).isZero();
+        assertThat(completed.getAssignmentsList()).hasSize(2);
+
+        ProposedAssignment defense1 = completed.getAssignmentsList().stream()
+                .filter(a -> "1".equals(a.getRequestId()))
+                .findFirst()
+                .orElseThrow();
+        ProposedAssignment defense2 = completed.getAssignmentsList().stream()
+                .filter(a -> "2".equals(a.getRequestId()))
+                .findFirst()
+                .orElseThrow();
+
+        assertThat(defense1.getSlotCode()).isEqualTo("2026-12-08_10:00");
+        assertThat(defense1.getRoomCode()).isEqualTo("SALLE-A2");
+        assertThat(defense1.getPresidentCode()).isEqualTo("PROF-02");
+        assertThat(defense1.getRapporteurCode()).isEqualTo("PROF-03");
+
+        assertThat(defense2.getSlotCode()).isEqualTo("2026-12-08_09:00");
+        assertThat(defense2.getRoomCode()).isEqualTo("SALLE-A1");
+        assertThat(Set.of(defense2.getSupervisorCode(), defense2.getPresidentCode(), defense2.getRapporteurCode()))
+                .hasSize(3);
+    }
+
+    @Test
+    void optimizeSchedule_withInvalidPreference_shouldIgnorePreferenceAndFindValidSchedule() {
+        OptimizeScheduleRequest request = OptimizeScheduleRequest.newBuilder()
+                .addDefenses(defenseWithPrevious("1", "PROF-01", "", "",
+                        "2099-01-01_09:00", "SALLE-INCONNUE", "PROF-99", "PROF-98"))
+                .addSlots(slot("2026-12-08_09:00", "SALLE-A1"))
+                .addTeachers(teacher("PROF-01"))
+                .addTeachers(teacher("PROF-02"))
+                .addTeachers(teacher("PROF-03"))
+                .build();
+
+        List<OptimizationProgress> progressEvents = collectProgress(request);
+        OptimizationProgress completed = progressEvents.get(progressEvents.size() - 1);
+
+        assertThat(completed.getConflictCount()).isZero();
+        assertThat(completed.getAssignmentsList()).hasSize(1);
+
+        ProposedAssignment defense1 = completed.getAssignmentsList().get(0);
+        assertThat(defense1.getSlotCode()).isEqualTo("2026-12-08_09:00");
+        assertThat(defense1.getRoomCode()).isEqualTo("SALLE-A1");
+        assertThat(Set.of(defense1.getSupervisorCode(), defense1.getPresidentCode(), defense1.getRapporteurCode()))
+                .containsExactlyInAnyOrder("PROF-01", "PROF-02", "PROF-03");
+    }
+
     private List<OptimizationProgress> collectProgress(OptimizeScheduleRequest request) {
         List<OptimizationProgress> progressEvents = new ArrayList<>();
         Iterator<OptimizationProgress> stream = blockingStub.optimizeSchedule(request);
@@ -446,6 +595,20 @@ class ScheduleOptimizerGrpcServiceInProcessTest {
                 .setSupervisorCode(sup)
                 .setPresidentCode(pres)
                 .setRapporteurCode(rap)
+                .build();
+    }
+
+    private DefenseItem defenseWithPrevious(String id, String sup, String pres, String rap,
+                                            String prefSlot, String prefRoom, String prefPres, String prefRap) {
+        return DefenseItem.newBuilder()
+                .setRequestId(id)
+                .setSupervisorCode(sup)
+                .setPresidentCode(pres)
+                .setRapporteurCode(rap)
+                .setPreferredSlotCode(prefSlot)
+                .setPreferredRoomCode(prefRoom)
+                .setPreferredPresidentCode(prefPres)
+                .setPreferredRapporteurCode(prefRap)
                 .build();
     }
 
