@@ -24,6 +24,10 @@ import java.util.TreeMap;
  * Garanties du résultat : aucune salle ni enseignant en double sur un créneau,
  * aucune indisponibilité violée, trois membres de jury distincts.
  * Les membres de jury déjà fournis ne sont jamais remplacés.
+ *
+ * Replanification stable : si des soutenances ont une affectation précédente,
+ * celles qui restent valides ne bougent pas ; seules les autres sont recalculées,
+ * et l'équilibrage est désactivé pour ne pas modifier des jurys déjà annoncés.
  */
 public class JuryPlanner {
 
@@ -31,9 +35,16 @@ public class JuryPlanner {
     private static final int MAX_ATTEMPTS = 40;
     private static final long TIME_BUDGET_NANOS = 2_000_000_000L;
 
-    /** presidentCode / rapporteurCode vides = « à composer ». */
+    /** Affectation du calcul précédent. Les codes de jury concernent les rôles « à composer ». */
+    public record Previous(String slotCode, String roomCode, String presidentCode, String rapporteurCode) {}
+
+    /** presidentCode / rapporteurCode vides = « à composer ». previous = null pour une nouvelle demande. */
     public record DefenseSpec(String requestId, String supervisorCode,
-                              String presidentCode, String rapporteurCode) {}
+                              String presidentCode, String rapporteurCode, Previous previous) {
+        public DefenseSpec(String requestId, String supervisorCode, String presidentCode, String rapporteurCode) {
+            this(requestId, supervisorCode, presidentCode, rapporteurCode, null);
+        }
+    }
 
     public record SlotSpec(String slotCode, String roomCode) {}
 
@@ -88,6 +99,18 @@ public class JuryPlanner {
 
         boolean contains(String teacher) {
             return teacher.equals(jury[0]) || teacher.equals(jury[1]) || teacher.equals(jury[2]);
+        }
+
+        /** Membre qui tenait ce rôle au calcul précédent, ou null. */
+        String previousJuror(int role) {
+            if (spec.previous() == null || role == 0) {
+                return null;
+            }
+            return blankToNull(role == 1 ? spec.previous().presidentCode() : spec.previous().rapporteurCode());
+        }
+
+        boolean wasPreviousJuror(String teacher) {
+            return teacher.equals(previousJuror(1)) || teacher.equals(previousJuror(2));
         }
 
         int missingRoles() {
@@ -161,35 +184,84 @@ public class JuryPlanner {
             }
             reset();
             items.forEach(this::diagnose);
-            place();
+            // D'abord en gelant ce qui reste valide ; si cela bloque, tout peut bouger.
+            boolean stable = items.stream().anyMatch(i -> i.spec.previous() != null);
+            if (!(stable && place(true)) && !place(false)) {
+                throw new InfeasibleScheduleException(
+                        "Aucun planning sans conflit trouvé : ajoutez des créneaux ou des enseignants disponibles, "
+                                + "ou réduisez les indisponibilités.");
+            }
 
             int composedRoles = items.stream().mapToInt(Item::missingRoles).sum();
             Snapshot placement = snapshot();
             List<Snapshot> passes = new ArrayList<>(3);
-            improve(this::replaceDirectly);
-            passes.add(snapshot());
-            improve(this::replaceByChain);
-            passes.add(snapshot());
-            improve(() -> moveAndReplace() || replaceDirectly() || replaceByChain());
-            passes.add(snapshot());
+            if (stable) {
+                passes.addAll(List.of(placement, placement, placement));
+            } else {
+                improve(this::replaceDirectly);
+                passes.add(snapshot());
+                improve(this::replaceByChain);
+                passes.add(snapshot());
+                improve(() -> moveAndReplace() || replaceDirectly() || replaceByChain());
+                passes.add(snapshot());
+            }
             return new Plan(composedRoles, placement, passes);
         }
 
         // ---------- Placement ----------
 
-        private void place() {
+        private boolean place(boolean keepPrevious) {
             long deadline = System.nanoTime() + TIME_BUDGET_NANOS;
             for (int attempt = 0; attempt < MAX_ATTEMPTS && System.nanoTime() < deadline; attempt++) {
                 reset();
                 steps = 0;
                 random = new Random(attempt); // graine fixe : résultat reproductible
-                if (backtrack(new ArrayList<>(items))) {
-                    return;
+                List<Item> remaining = new ArrayList<>(items);
+                if (keepPrevious) {
+                    remaining.removeIf(this::keep);
+                }
+                if (backtrack(remaining)) {
+                    return true;
                 }
             }
-            throw new InfeasibleScheduleException(
-                    "Aucun planning sans conflit trouvé : ajoutez des créneaux ou des enseignants disponibles, "
-                            + "ou réduisez les indisponibilités.");
+            return false;
+        }
+
+        /** Replace la soutenance exactement comme avant, si tout est encore permis. */
+        private boolean keep(Item item) {
+            Previous previous = item.spec.previous();
+            if (previous == null) {
+                return false;
+            }
+            Set<String> rooms = freeRooms.get(previous.slotCode());
+            if (rooms == null || !rooms.contains(previous.roomCode()) || !fixedMembersFree(item, previous.slotCode())) {
+                return false;
+            }
+            List<String> candidates = candidates(item, previous.slotCode());
+            Set<String> jurors = new HashSet<>();
+            for (int role = 1; role < 3; role++) {
+                if (item.composed[role]) {
+                    String juror = item.previousJuror(role);
+                    if (juror == null || !candidates.contains(juror) || !jurors.add(juror)) {
+                        return false;
+                    }
+                }
+            }
+            for (int role = 1; role < 3; role++) {
+                if (item.composed[role]) {
+                    item.jury[role] = item.previousJuror(role);
+                    load.merge(item.jury[role], 1, Integer::sum);
+                }
+            }
+            occupy(item, previous.slotCode(), previous.roomCode());
+            return true;
+        }
+
+        private void occupy(Item item, String slot, String room) {
+            freeRooms.get(slot).remove(room);
+            item.slotCode = slot;
+            item.roomCode = room;
+            Collections.addAll(busy.computeIfAbsent(slot, k -> new HashSet<>()), item.jury);
         }
 
         private void reset() {
@@ -252,6 +324,10 @@ public class JuryPlanner {
                 Collections.shuffle(options, random);
             }
             options.sort(Comparator.comparingInt(slot -> -freeRooms.get(slot).size()));
+            Previous previous = next.spec.previous();
+            if (previous != null && options.remove(previous.slotCode())) {
+                options.add(0, previous.slotCode()); // l'ancien horaire en premier
+            }
             remaining.remove(next);
             for (String slot : options) {
                 assign(next, slot);
@@ -312,19 +388,29 @@ public class JuryPlanner {
         private void assign(Item item, String slot) {
             List<String> choices = candidates(item, slot);
             Collections.shuffle(choices, random);
-            choices.sort(Comparator.comparingInt(load::get));
-            int next = 0;
+            // Anciens membres d'abord, puis les moins chargés.
+            choices.sort(Comparator.<String>comparingInt(t -> item.wasPreviousJuror(t) ? 0 : 1)
+                    .thenComparingInt(load::get));
             for (int role = 1; role < 3; role++) {
                 if (item.composed[role]) {
-                    item.jury[role] = choices.get(next++);
-                    load.merge(item.jury[role], 1, Integer::sum);
+                    // Chacun reprend son rôle s'il est toujours possible.
+                    String juror = item.previousJuror(role);
+                    if (juror == null || !choices.contains(juror)) {
+                        juror = choices.stream()
+                                .filter(t -> !t.equals(item.previousJuror(1)) && !t.equals(item.previousJuror(2)))
+                                .findFirst()
+                                .orElse(choices.get(0));
+                    }
+                    choices.remove(juror);
+                    item.jury[role] = juror;
+                    load.merge(juror, 1, Integer::sum);
                 }
             }
-            String room = freeRooms.get(slot).iterator().next();
-            freeRooms.get(slot).remove(room);
-            item.slotCode = slot;
-            item.roomCode = room;
-            Collections.addAll(busy.computeIfAbsent(slot, k -> new HashSet<>()), item.jury);
+            Previous previous = item.spec.previous();
+            String room = previous != null && freeRooms.get(slot).contains(previous.roomCode())
+                    ? previous.roomCode()
+                    : freeRooms.get(slot).iterator().next();
+            occupy(item, slot, room);
         }
 
         private void unassign(Item item) {
