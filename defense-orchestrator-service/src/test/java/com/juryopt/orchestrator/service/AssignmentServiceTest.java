@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.juryopt.orchestrator.client.OptimizerGrpcClient;
@@ -203,6 +204,40 @@ class AssignmentServiceTest {
                 .isInstanceOf(ExternalServiceUnavailableException.class);
 
         verify(defenseRepository, never()).save(any());
+    }
+
+    // ---------- Nouveaux tests O5 ----------
+
+    @Test
+    void assign_whenPresidentIsNull_shouldThrowBusinessRuleExceptionWithoutNpe() {
+        DefenseRequest d = new DefenseRequest(
+                "ETU-2026-001", "Étudiant 1", "Projet PFE",
+                "PROF-01", null, "PROF-03", DefenseStatus.ELIGIBLE
+        );
+        ReflectionTestUtils.setField(d, "id", 1L);
+        when(defenseRepository.findById(1L)).thenReturn(Optional.of(d));
+
+        assertThatThrownBy(() -> assignmentService.assign(1L, new AssignmentRequestDto("2026-12-08_09:00", "SALLE-A1")))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("jury est incomplet");
+
+        verifyNoInteractions(slotRepository, teacherUnavailabilityRepository, optimizerGrpcClient);
+    }
+
+    @Test
+    void assign_whenRapporteurIsNull_shouldThrowBusinessRuleExceptionWithoutNpe() {
+        DefenseRequest d = new DefenseRequest(
+                "ETU-2026-001", "Étudiant 1", "Projet PFE",
+                "PROF-01", "PROF-02", null, DefenseStatus.SCHEDULED
+        );
+        ReflectionTestUtils.setField(d, "id", 1L);
+        when(defenseRepository.findById(1L)).thenReturn(Optional.of(d));
+
+        assertThatThrownBy(() -> assignmentService.assign(1L, new AssignmentRequestDto("2026-12-08_09:00", "SALLE-A1")))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("jury est incomplet");
+
+        verifyNoInteractions(slotRepository, teacherUnavailabilityRepository, optimizerGrpcClient);
     }
 
     private DefenseRequest buildDefense(Long id, DefenseStatus status) {

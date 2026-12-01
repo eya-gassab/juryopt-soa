@@ -1,6 +1,7 @@
 package com.juryopt.orchestrator;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -156,7 +157,7 @@ class OrchestratorRestIntegrationTest {
                         "PROF-03"
                 ))
         );
-        when(optimizerGrpcClient.optimizeSchedule(any(), any())).thenReturn(optResult);
+        when(optimizerGrpcClient.optimizeSchedule(any(), any(), any())).thenReturn(optResult);
 
         MvcResult optMvcResult = mockMvc.perform(post("/api/v1/schedules/optimization-runs"))
                 .andExpect(status().isCreated())
@@ -282,5 +283,53 @@ class OrchestratorRestIntegrationTest {
                 .andExpect(jsonPath("$.status").value(409));
 
         assertThat(defenseRepository.count()).isEqualTo(1);
+    }
+
+    // ---------- Nouveaux tests O5 ----------
+
+    @Test
+    void createDefense_withoutPresidentAndRapporteur_shouldReturn201WithNullJuryRoles() throws Exception {
+        when(registrarSoapClient.verifyEligibility("ETU-2026-010"))
+                .thenReturn(ClearanceResult.verified("Lina Mansouri", "CLR-10101010"));
+
+        mockMvc.perform(post("/api/v1/defenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "studentMatricule": "ETU-2026-010",
+                                  "projectTitle": "Plateforme SOA sans jury predefini",
+                                  "supervisorCode": "PROF-01"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("ELIGIBLE"))
+                .andExpect(jsonPath("$.supervisorCode").value("PROF-01"))
+                .andExpect(jsonPath("$.presidentCode").value(nullValue()))
+                .andExpect(jsonPath("$.rapporteurCode").value(nullValue()));
+    }
+
+    @Test
+    void createDefense_withMalformedPresidentCode_shouldStillReturn400() throws Exception {
+        mockMvc.perform(post("/api/v1/defenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "studentMatricule": "ETU-2026-011",
+                                  "projectTitle": "Plateforme SOA validation pattern",
+                                  "supervisorCode": "PROF-01",
+                                  "presidentCode": "INVALID"
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.errors.presidentCode").exists());
+    }
+
+    @Test
+    void getDefense_withMalformedPathId_shouldReturn400ProblemDetail() throws Exception {
+        mockMvc.perform(get("/api/v1/defenses/abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.title").value("Invalid Parameter"));
     }
 }

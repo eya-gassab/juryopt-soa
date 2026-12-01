@@ -8,13 +8,17 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.juryopt.optimizer.grpc.EvaluateScheduleRequest;
+import com.juryopt.optimizer.grpc.EvaluateScheduleResponse;
 import com.juryopt.optimizer.grpc.OptimizationProgress;
 import com.juryopt.optimizer.grpc.OptimizationStage;
+import com.juryopt.optimizer.grpc.OptimizeScheduleRequest;
 import com.juryopt.optimizer.grpc.ProposedAssignment;
 import com.juryopt.optimizer.grpc.ScheduleOptimizerGrpc;
 import com.juryopt.orchestrator.client.OptimizerGrpcClient.DefenseInput;
 import com.juryopt.orchestrator.client.OptimizerGrpcClient.OptimizationResult;
 import com.juryopt.orchestrator.client.OptimizerGrpcClient.SlotInput;
+import com.juryopt.orchestrator.client.OptimizerGrpcClient.TeacherInput;
 import com.juryopt.orchestrator.dto.ProposedAssignmentDto;
 import com.juryopt.orchestrator.exception.BusinessRuleException;
 import com.juryopt.orchestrator.exception.ExternalServiceUnavailableException;
@@ -26,6 +30,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.aop.AopAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -172,5 +177,86 @@ class OptimizerGrpcClientResilienceTest {
 
         assertThatThrownBy(() -> optimizerGrpcClient.evaluateSchedule(assignments))
                 .isInstanceOf(ExternalServiceUnavailableException.class);
+    }
+
+    // ---------- Nouveaux tests O5 ----------
+
+    @Test
+    void optimizeScheduleWithTeachers_shouldSendTeachersAndConvertNullRolesToEmptyStrings() {
+        List<DefenseInput> incompleteDefenses = List.of(
+                new DefenseInput("1", "PROF-01", null, null)
+        );
+        List<SlotInput> oneSlot = List.of(new SlotInput("2026-12-08_10:00", "SALLE-A1"));
+        List<TeacherInput> teachers = List.of(
+                new TeacherInput("PROF-01", List.of("2026-12-08_09:00")),
+                new TeacherInput("PROF-02", List.of())
+        );
+
+        OptimizationProgress completed = OptimizationProgress.newBuilder()
+                .setStage(OptimizationStage.COMPLETED)
+                .setPassNumber(0)
+                .setAssignedCount(1)
+                .setConflictCount(0)
+                .setBalanceScore(0.0)
+                .addAssignments(ProposedAssignment.newBuilder()
+                        .setRequestId("1").setSlotCode("2026-12-08_10:00").setRoomCode("SALLE-A1")
+                        .setSupervisorCode("PROF-01").setPresidentCode("PROF-02").setRapporteurCode("PROF-03")
+                        .build())
+                .build();
+        when(blockingStub.optimizeSchedule(any())).thenReturn(List.of(completed).iterator());
+
+        OptimizationResult result = optimizerGrpcClient.optimizeSchedule(incompleteDefenses, oneSlot, teachers);
+
+        ArgumentCaptor<OptimizeScheduleRequest> captor = ArgumentCaptor.forClass(OptimizeScheduleRequest.class);
+        verify(blockingStub).optimizeSchedule(captor.capture());
+
+        OptimizeScheduleRequest sent = captor.getValue();
+        assertThat(sent.getDefenses(0).getPresidentCode()).isEmpty();
+        assertThat(sent.getDefenses(0).getRapporteurCode()).isEmpty();
+        assertThat(sent.getTeachersCount()).isEqualTo(2);
+        assertThat(sent.getTeachers(0).getCode()).isEqualTo("PROF-01");
+        assertThat(sent.getTeachers(0).getUnavailableSlotCodesList()).containsExactly("2026-12-08_09:00");
+        assertThat(result.fallbackUsed()).isFalse();
+    }
+
+    @Test
+    void optimizeScheduleWithTeachers_onUnavailable_shouldTriggerFallbackIgnoringNullAndBlankRoles() {
+        List<DefenseInput> incompleteDefenses = List.of(
+                new DefenseInput("1", "PROF-01", null, ""),
+                new DefenseInput("2", "PROF-02", "", null)
+        );
+        List<SlotInput> sameTimeSlots = List.of(
+                new SlotInput("2026-12-08_09:00", "SALLE-A1"),
+                new SlotInput("2026-12-08_09:00", "SALLE-A2")
+        );
+        when(blockingStub.optimizeSchedule(any()))
+                .thenThrow(Status.UNAVAILABLE.withDescription("Optimizer down").asRuntimeException());
+
+        OptimizationResult result = optimizerGrpcClient.optimizeSchedule(
+                incompleteDefenses, sameTimeSlots, List.of()
+        );
+
+        assertThat(result.fallbackUsed()).isTrue();
+        assertThat(result.assignedCount()).isEqualTo(2);
+        assertThat(result.conflictCount()).isZero();
+        assertThat(result.balanceScore()).isEqualTo(0.0);
+        assertThat(circuitBreakerRegistry.circuitBreaker("optimizerGrpc")
+                .getMetrics().getNumberOfFailedCalls()).isEqualTo(1);
+    }
+
+    @Test
+    void evaluateSchedule_withNullRoleCodes_shouldConvertNullToEmptyString() {
+        when(blockingStub.evaluateSchedule(any())).thenReturn(EvaluateScheduleResponse.getDefaultInstance());
+
+        List<ProposedAssignmentDto> assignments = List.of(
+                new ProposedAssignmentDto("1", "2026-12-08_09:00", "SALLE-A1", "PROF-01", null, null)
+        );
+
+        optimizerGrpcClient.evaluateSchedule(assignments);
+
+        ArgumentCaptor<EvaluateScheduleRequest> captor = ArgumentCaptor.forClass(EvaluateScheduleRequest.class);
+        verify(blockingStub).evaluateSchedule(captor.capture());
+        assertThat(captor.getValue().getAssignments(0).getPresidentCode()).isEmpty();
+        assertThat(captor.getValue().getAssignments(0).getRapporteurCode()).isEmpty();
     }
 }

@@ -13,7 +13,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.juryopt.orchestrator.client.OptimizerGrpcClient;
+import com.juryopt.orchestrator.client.OptimizerGrpcClient.DefenseInput;
 import com.juryopt.orchestrator.client.OptimizerGrpcClient.OptimizationResult;
+import com.juryopt.orchestrator.client.OptimizerGrpcClient.TeacherInput;
 import com.juryopt.orchestrator.client.RegistrarSoapClient;
 import com.juryopt.orchestrator.client.RegistrarSoapClient.RegistrationResult;
 import com.juryopt.orchestrator.domain.DefenseRequest;
@@ -21,6 +23,8 @@ import com.juryopt.orchestrator.domain.DefenseSchedule;
 import com.juryopt.orchestrator.domain.DefenseSlot;
 import com.juryopt.orchestrator.domain.DefenseStatus;
 import com.juryopt.orchestrator.domain.ScheduleStatus;
+import com.juryopt.orchestrator.domain.Teacher;
+import com.juryopt.orchestrator.domain.TeacherUnavailability;
 import com.juryopt.orchestrator.dto.OptimizationRunResponseDto;
 import com.juryopt.orchestrator.dto.ProposedAssignmentDto;
 import com.juryopt.orchestrator.dto.SchedulePublicationResponseDto;
@@ -30,11 +34,14 @@ import com.juryopt.orchestrator.exception.ExternalServiceUnavailableException;
 import com.juryopt.orchestrator.repository.DefenseRequestRepository;
 import com.juryopt.orchestrator.repository.DefenseScheduleRepository;
 import com.juryopt.orchestrator.repository.DefenseSlotRepository;
+import com.juryopt.orchestrator.repository.TeacherRepository;
+import com.juryopt.orchestrator.repository.TeacherUnavailabilityRepository;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -51,6 +58,12 @@ class ScheduleWorkflowServiceTest {
 
     @Mock
     private DefenseScheduleRepository scheduleRepository;
+
+    @Mock
+    private TeacherRepository teacherRepository;
+
+    @Mock
+    private TeacherUnavailabilityRepository teacherUnavailabilityRepository;
 
     @Mock
     private SchedulePersistenceService persistenceService;
@@ -77,7 +90,7 @@ class ScheduleWorkflowServiceTest {
                 true, 1, 0, 0.0, List.of(),
                 List.of(new ProposedAssignmentDto("1", "2026-06-15_09:00", "SALLE-A1", "PROF-01", "PROF-02", "PROF-03"))
         );
-        when(optimizerGrpcClient.optimizeSchedule(any(), any())).thenReturn(fallbackResult);
+        when(optimizerGrpcClient.optimizeSchedule(any(), any(), any())).thenReturn(fallbackResult);
 
         DefenseSchedule savedSchedule = buildSchedule(10L, ScheduleStatus.UNOPTIMIZED_FALLBACK, 1, 0);
         when(persistenceService.saveOptimizationResult(
@@ -196,6 +209,126 @@ class ScheduleWorkflowServiceTest {
         verify(persistenceService, times(1)).markDefensePublishedAndReserveSlot(d1, "REG-2026-0001");
         verify(persistenceService, never()).markDefensePublishedAndReserveSlot(eq(d2), any());
         verify(scheduleRepository, never()).save(any());
+    }
+
+    // ---------- Nouveaux tests O5 ----------
+
+    @Test
+    void runOptimization_whenIncompleteJuryAndNoTeachersRegistered_shouldThrowBusinessRuleException() {
+        DefenseRequest incomplete = new DefenseRequest(
+                "ETU-2026-001", "Étudiant Test", "Sujet PFE",
+                "PROF-01", null, null, DefenseStatus.ELIGIBLE
+        );
+        ReflectionTestUtils.setField(incomplete, "id", 1L);
+        DefenseSlot slot = new DefenseSlot("2026-12-08_09:00", "SALLE-A1", true);
+
+        when(defenseRepository.findByStatusInOrderByIdAsc(List.of(DefenseStatus.ELIGIBLE, DefenseStatus.SCHEDULED)))
+                .thenReturn(List.of(incomplete));
+        when(slotRepository.findByAvailableTrueOrderByIdAsc()).thenReturn(List.of(slot));
+        when(teacherRepository.findAllByOrderByCodeAsc()).thenReturn(List.of());
+
+        assertThatThrownBy(() -> workflowService.runOptimization())
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("enseignant");
+
+        verifyNoInteractions(optimizerGrpcClient);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void runOptimization_shouldSendComposedOrMissingRolesBlankAndMergePublishedSlotsIntoTeacherUnavailabilities() {
+        DefenseRequest d1 = new DefenseRequest(
+                "ETU-2026-001", "Étudiant 1", "Sujet 1",
+                "PROF-01", "PROF-02", null, DefenseStatus.ELIGIBLE
+        );
+        ReflectionTestUtils.setField(d1, "id", 1L);
+
+        DefenseRequest d2 = new DefenseRequest(
+                "ETU-2026-002", "Étudiant 2", "Sujet 2",
+                "PROF-03", "PROF-04", "PROF-05", DefenseStatus.SCHEDULED
+        );
+        d2.setPresidentComposed(true);
+        d2.setRapporteurComposed(true);
+        ReflectionTestUtils.setField(d2, "id", 2L);
+
+        DefenseRequest published = new DefenseRequest(
+                "ETU-2026-009", "Étudiant Publié", "Sujet Publié",
+                "PROF-01", "PROF-06", "PROF-07", DefenseStatus.PUBLISHED
+        );
+        published.setAssignedSlotCode("2026-12-08_10:00");
+        published.setAssignedRoomCode("SALLE-A1");
+
+        DefenseSlot slot1 = new DefenseSlot("2026-12-08_09:00", "SALLE-A1", true);
+        DefenseSlot slot2 = new DefenseSlot("2026-12-08_10:00", "SALLE-A2", true);
+
+        Teacher t1 = new Teacher("PROF-01", "Prof 1", null);
+        Teacher t2 = new Teacher("PROF-02", "Prof 2", null);
+        Teacher t6 = new Teacher("PROF-06", "Prof 6", null);
+
+        when(defenseRepository.findByStatusInOrderByIdAsc(List.of(DefenseStatus.ELIGIBLE, DefenseStatus.SCHEDULED)))
+                .thenReturn(List.of(d1, d2));
+        when(slotRepository.findByAvailableTrueOrderByIdAsc()).thenReturn(List.of(slot1, slot2));
+        when(teacherRepository.findAllByOrderByCodeAsc()).thenReturn(List.of(t1, t2, t6));
+        when(teacherUnavailabilityRepository.findAll())
+                .thenReturn(List.of(new TeacherUnavailability("PROF-01", "2026-12-08_09:00")));
+        when(defenseRepository.findByStatusOrderByIdAsc(DefenseStatus.PUBLISHED)).thenReturn(List.of(published));
+
+        OptimizationResult optResult = new OptimizationResult(
+                false, 2, 0, 0.0, List.of(),
+                List.of(
+                        new ProposedAssignmentDto("1", "2026-12-08_09:00", "SALLE-A1", "PROF-01", "PROF-02", "PROF-06"),
+                        new ProposedAssignmentDto("2", "2026-12-08_10:00", "SALLE-A2", "PROF-03", "PROF-02", "PROF-06")
+                )
+        );
+        when(optimizerGrpcClient.optimizeSchedule(any(), any(), any())).thenReturn(optResult);
+        when(persistenceService.saveOptimizationResult(any(), any(), eq(ScheduleStatus.DRAFT), anyInt(), anyInt(), anyDouble()))
+                .thenReturn(buildSchedule(11L, ScheduleStatus.DRAFT, 2, 0));
+
+        workflowService.runOptimization();
+
+        ArgumentCaptor<List<DefenseInput>> defensesCaptor = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<TeacherInput>> teachersCaptor = ArgumentCaptor.forClass(List.class);
+        verify(optimizerGrpcClient).optimizeSchedule(defensesCaptor.capture(), any(), teachersCaptor.capture());
+
+        assertThat(defensesCaptor.getValue())
+                .containsExactly(
+                        new DefenseInput("1", "PROF-01", "PROF-02", ""),
+                        new DefenseInput("2", "PROF-03", "", "")
+                );
+
+        List<TeacherInput> sentTeachers = teachersCaptor.getValue();
+        assertThat(sentTeachers).hasSize(3);
+        assertThat(sentTeachers.get(0).code()).isEqualTo("PROF-01");
+        assertThat(sentTeachers.get(0).unavailableSlotCodes())
+                .containsExactlyInAnyOrder("2026-12-08_09:00", "2026-12-08_10:00");
+        assertThat(sentTeachers.get(1).code()).isEqualTo("PROF-02");
+        assertThat(sentTeachers.get(1).unavailableSlotCodes()).isEmpty();
+        assertThat(sentTeachers.get(2).code()).isEqualTo("PROF-06");
+        assertThat(sentTeachers.get(2).unavailableSlotCodes())
+                .containsExactly("2026-12-08_10:00");
+    }
+
+    @Test
+    void publishSchedule_whenScheduledDefenseHasIncompleteJury_shouldThrowBusinessRuleException() {
+        DefenseSchedule draft = buildSchedule(6L, ScheduleStatus.DRAFT, 1, 0);
+        DefenseRequest incomplete = new DefenseRequest(
+                "ETU-2026-001", "Étudiant Test", "Sujet PFE",
+                "PROF-01", null, "PROF-03", DefenseStatus.SCHEDULED
+        );
+        incomplete.setClearanceToken("CLR-11111111");
+        incomplete.setAssignedSlotCode("2026-12-08_09:00");
+        incomplete.setAssignedRoomCode("SALLE-A1");
+        ReflectionTestUtils.setField(incomplete, "id", 1L);
+
+        when(scheduleRepository.findById(6L)).thenReturn(Optional.of(draft));
+        when(scheduleRepository.findTopByOrderByIdDesc()).thenReturn(Optional.of(draft));
+        when(defenseRepository.findByStatusOrderByIdAsc(DefenseStatus.SCHEDULED)).thenReturn(List.of(incomplete));
+
+        assertThatThrownBy(() -> workflowService.publishSchedule(6L))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("jury est incomplet");
+
+        verifyNoInteractions(registrarSoapClient);
     }
 
     private void stubMarkPublishedAndReserveSlot() {

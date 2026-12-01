@@ -10,6 +10,7 @@ import com.juryopt.optimizer.grpc.OptimizeScheduleRequest;
 import com.juryopt.optimizer.grpc.ProposedAssignment;
 import com.juryopt.optimizer.grpc.ScheduleOptimizerGrpc;
 import com.juryopt.optimizer.grpc.SlotItem;
+import com.juryopt.optimizer.grpc.TeacherItem;
 import com.juryopt.orchestrator.dto.ConflictDto;
 import com.juryopt.orchestrator.dto.OptimizationStepDto;
 import com.juryopt.orchestrator.dto.ProposedAssignmentDto;
@@ -62,6 +63,9 @@ public class OptimizerGrpcClient {
     public record SlotInput(String slotCode, String roomCode) {
     }
 
+    public record TeacherInput(String code, List<String> unavailableSlotCodes) {
+    }
+
     public record OptimizationResult(
             boolean fallbackUsed,
             int assignedCount,
@@ -74,23 +78,48 @@ public class OptimizerGrpcClient {
 
     @CircuitBreaker(name = "optimizerGrpc", fallbackMethod = "optimizeScheduleFallback")
     public OptimizationResult optimizeSchedule(List<DefenseInput> defenses, List<SlotInput> slots) {
-        log.info("Appel gRPC streaming OptimizeSchedule ({} soutenances, {} créneaux, deadline={}s)",
-                defenses.size(), slots.size(), deadlineSeconds);
+        return doOptimizeSchedule(defenses, slots, List.of());
+    }
+
+    @CircuitBreaker(name = "optimizerGrpc", fallbackMethod = "optimizeScheduleFallback")
+    public OptimizationResult optimizeSchedule(List<DefenseInput> defenses,
+                                               List<SlotInput> slots,
+                                               List<TeacherInput> teachers) {
+        return doOptimizeSchedule(defenses, slots, teachers == null ? List.of() : teachers);
+    }
+
+    private OptimizationResult doOptimizeSchedule(List<DefenseInput> defenses,
+                                                  List<SlotInput> slots,
+                                                  List<TeacherInput> teachers) {
+        log.info("Appel gRPC streaming OptimizeSchedule ({} soutenances, {} créneaux, {} enseignants, deadline={}s)",
+                defenses.size(), slots.size(), teachers.size(), deadlineSeconds);
 
         OptimizeScheduleRequest.Builder reqBuilder = OptimizeScheduleRequest.newBuilder();
         for (DefenseInput defense : defenses) {
             reqBuilder.addDefenses(DefenseItem.newBuilder()
-                    .setRequestId(defense.requestId())
-                    .setSupervisorCode(defense.supervisorCode())
-                    .setPresidentCode(defense.presidentCode())
-                    .setRapporteurCode(defense.rapporteurCode())
+                    .setRequestId(nullToEmpty(defense.requestId()))
+                    .setSupervisorCode(nullToEmpty(defense.supervisorCode()))
+                    .setPresidentCode(nullToEmpty(defense.presidentCode()))
+                    .setRapporteurCode(nullToEmpty(defense.rapporteurCode()))
                     .build());
         }
         for (SlotInput slot : slots) {
             reqBuilder.addSlots(SlotItem.newBuilder()
-                    .setSlotCode(slot.slotCode())
-                    .setRoomCode(slot.roomCode())
+                    .setSlotCode(nullToEmpty(slot.slotCode()))
+                    .setRoomCode(nullToEmpty(slot.roomCode()))
                     .build());
+        }
+        for (TeacherInput teacher : teachers) {
+            TeacherItem.Builder teacherBuilder = TeacherItem.newBuilder()
+                    .setCode(nullToEmpty(teacher.code()));
+            if (teacher.unavailableSlotCodes() != null) {
+                for (String unavailableSlot : teacher.unavailableSlotCodes()) {
+                    if (isPresent(unavailableSlot)) {
+                        teacherBuilder.addUnavailableSlotCodes(unavailableSlot);
+                    }
+                }
+            }
+            reqBuilder.addTeachers(teacherBuilder.build());
         }
 
         try {
@@ -153,12 +182,12 @@ public class OptimizerGrpcClient {
         EvaluateScheduleRequest.Builder reqBuilder = EvaluateScheduleRequest.newBuilder();
         for (ProposedAssignmentDto a : assignments) {
             reqBuilder.addAssignments(ProposedAssignment.newBuilder()
-                    .setRequestId(a.requestId())
-                    .setSlotCode(a.slotCode())
-                    .setRoomCode(a.roomCode())
-                    .setSupervisorCode(a.supervisorCode())
-                    .setPresidentCode(a.presidentCode())
-                    .setRapporteurCode(a.rapporteurCode())
+                    .setRequestId(nullToEmpty(a.requestId()))
+                    .setSlotCode(nullToEmpty(a.slotCode()))
+                    .setRoomCode(nullToEmpty(a.roomCode()))
+                    .setSupervisorCode(nullToEmpty(a.supervisorCode()))
+                    .setPresidentCode(nullToEmpty(a.presidentCode()))
+                    .setRapporteurCode(nullToEmpty(a.rapporteurCode()))
                     .build());
         }
 
@@ -178,6 +207,19 @@ public class OptimizerGrpcClient {
     private OptimizationResult optimizeScheduleFallback(List<DefenseInput> defenses,
                                                         List<SlotInput> slots,
                                                         Throwable ex) {
+        return runSequentialFallback(defenses, slots, ex);
+    }
+
+    private OptimizationResult optimizeScheduleFallback(List<DefenseInput> defenses,
+                                                        List<SlotInput> slots,
+                                                        List<TeacherInput> teachers,
+                                                        Throwable ex) {
+        return runSequentialFallback(defenses, slots, ex);
+    }
+
+    private OptimizationResult runSequentialFallback(List<DefenseInput> defenses,
+                                                     List<SlotInput> slots,
+                                                     Throwable ex) {
         rethrowIfBusinessException(ex);
 
         if (slots.size() < defenses.size()) {
@@ -273,9 +315,9 @@ public class OptimizerGrpcClient {
 
         for (ProposedAssignmentDto a : assignments) {
             roomCounts.merge(a.slotCode() + "|" + a.roomCode(), 1, Integer::sum);
-            teacherCounts.merge(a.slotCode() + "|" + a.supervisorCode(), 1, Integer::sum);
-            teacherCounts.merge(a.slotCode() + "|" + a.presidentCode(), 1, Integer::sum);
-            teacherCounts.merge(a.slotCode() + "|" + a.rapporteurCode(), 1, Integer::sum);
+            for (String teacher : extractNonBlankTeachers(a)) {
+                teacherCounts.merge(a.slotCode() + "|" + teacher, 1, Integer::sum);
+            }
         }
 
         long roomConflicts = roomCounts.values().stream().filter(c -> c > 1).count();
@@ -289,9 +331,12 @@ public class OptimizerGrpcClient {
         }
         Map<String, Integer> loadByTeacher = new HashMap<>();
         for (ProposedAssignmentDto a : assignments) {
-            loadByTeacher.merge(a.supervisorCode(), 1, Integer::sum);
-            loadByTeacher.merge(a.presidentCode(), 1, Integer::sum);
-            loadByTeacher.merge(a.rapporteurCode(), 1, Integer::sum);
+            for (String teacher : extractNonBlankTeachers(a)) {
+                loadByTeacher.merge(teacher, 1, Integer::sum);
+            }
+        }
+        if (loadByTeacher.isEmpty()) {
+            return 0.0;
         }
         double mean = loadByTeacher.values().stream().mapToInt(Integer::intValue).average().orElse(0.0);
         double variance = loadByTeacher.values().stream()
@@ -299,5 +344,27 @@ public class OptimizerGrpcClient {
                 .average()
                 .orElse(0.0);
         return Math.round(Math.sqrt(variance) * 1000.0) / 1000.0;
+    }
+
+    private List<String> extractNonBlankTeachers(ProposedAssignmentDto a) {
+        List<String> teachers = new ArrayList<>(3);
+        if (isPresent(a.supervisorCode())) {
+            teachers.add(a.supervisorCode());
+        }
+        if (isPresent(a.presidentCode())) {
+            teachers.add(a.presidentCode());
+        }
+        if (isPresent(a.rapporteurCode())) {
+            teachers.add(a.rapporteurCode());
+        }
+        return teachers;
+    }
+
+    private String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
+    private boolean isPresent(String value) {
+        return value != null && !value.isBlank();
     }
 }

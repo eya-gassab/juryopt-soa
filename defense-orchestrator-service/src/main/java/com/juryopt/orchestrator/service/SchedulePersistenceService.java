@@ -46,6 +46,16 @@ public class SchedulePersistenceService {
             if (defense != null) {
                 defense.setAssignedSlotCode(assignment.slotCode());
                 defense.setAssignedRoomCode(assignment.roomCode());
+                if (canReceiveComposedRole(defense.getPresidentCode(), defense.isPresidentComposed())
+                        && isNonBlank(assignment.presidentCode())) {
+                    defense.setPresidentCode(assignment.presidentCode());
+                    defense.setPresidentComposed(true);
+                }
+                if (canReceiveComposedRole(defense.getRapporteurCode(), defense.isRapporteurComposed())
+                        && isNonBlank(assignment.rapporteurCode())) {
+                    defense.setRapporteurCode(assignment.rapporteurCode());
+                    defense.setRapporteurComposed(true);
+                }
                 defense.setStatus(DefenseStatus.SCHEDULED);
             }
         }
@@ -77,5 +87,13 @@ public class SchedulePersistenceService {
                     });
         }
         return saved;
+    }
+
+    private boolean canReceiveComposedRole(String currentCode, boolean alreadyComposed) {
+        return currentCode == null || currentCode.isBlank() || alreadyComposed;
+    }
+
+    private boolean isNonBlank(String value) {
+        return value != null && !value.isBlank();
     }
 }

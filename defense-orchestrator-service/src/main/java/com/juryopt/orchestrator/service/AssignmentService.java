@@ -64,6 +64,15 @@ public class AssignmentService {
             );
         }
 
+        if (isBlank(defense.getSupervisorCode())
+                || isBlank(defense.getPresidentCode())
+                || isBlank(defense.getRapporteurCode())) {
+            throw new BusinessRuleException(
+                    "Impossible d'affecter ou déplacer manuellement la demande " + defense.getId()
+                            + " car son jury est incomplet. Complétez le jury ou lancez une optimisation."
+            );
+        }
+
         DefenseSlot slot = slotRepository.findBySlotCodeAndRoomCode(request.slotCode(), request.roomCode())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Créneau introuvable pour le couple (" + request.slotCode() + ", " + request.roomCode() + ")"
@@ -159,5 +168,9 @@ public class AssignmentService {
         }
 
         return result;
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }

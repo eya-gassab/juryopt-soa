@@ -4,6 +4,7 @@ import com.juryopt.orchestrator.client.OptimizerGrpcClient;
 import com.juryopt.orchestrator.client.OptimizerGrpcClient.DefenseInput;
 import com.juryopt.orchestrator.client.OptimizerGrpcClient.OptimizationResult;
 import com.juryopt.orchestrator.client.OptimizerGrpcClient.SlotInput;
+import com.juryopt.orchestrator.client.OptimizerGrpcClient.TeacherInput;
 import com.juryopt.orchestrator.client.RegistrarSoapClient;
 import com.juryopt.orchestrator.client.RegistrarSoapClient.RegistrationResult;
 import com.juryopt.orchestrator.domain.DefenseRequest;
@@ -11,6 +12,8 @@ import com.juryopt.orchestrator.domain.DefenseSchedule;
 import com.juryopt.orchestrator.domain.DefenseSlot;
 import com.juryopt.orchestrator.domain.DefenseStatus;
 import com.juryopt.orchestrator.domain.ScheduleStatus;
+import com.juryopt.orchestrator.domain.Teacher;
+import com.juryopt.orchestrator.domain.TeacherUnavailability;
 import com.juryopt.orchestrator.dto.ConflictDto;
 import com.juryopt.orchestrator.dto.OptimizationRunResponseDto;
 import com.juryopt.orchestrator.dto.PublishedDefenseDto;
@@ -26,8 +29,14 @@ import com.juryopt.orchestrator.exception.ResourceNotFoundException;
 import com.juryopt.orchestrator.repository.DefenseRequestRepository;
 import com.juryopt.orchestrator.repository.DefenseScheduleRepository;
 import com.juryopt.orchestrator.repository.DefenseSlotRepository;
+import com.juryopt.orchestrator.repository.TeacherRepository;
+import com.juryopt.orchestrator.repository.TeacherUnavailabilityRepository;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -41,6 +50,8 @@ public class ScheduleWorkflowService {
     private final DefenseRequestRepository defenseRepository;
     private final DefenseSlotRepository slotRepository;
     private final DefenseScheduleRepository scheduleRepository;
+    private final TeacherRepository teacherRepository;
+    private final TeacherUnavailabilityRepository teacherUnavailabilityRepository;
     private final SchedulePersistenceService persistenceService;
     private final OptimizerGrpcClient optimizerGrpcClient;
     private final RegistrarSoapClient registrarSoapClient;
@@ -48,12 +59,16 @@ public class ScheduleWorkflowService {
     public ScheduleWorkflowService(DefenseRequestRepository defenseRepository,
                                    DefenseSlotRepository slotRepository,
                                    DefenseScheduleRepository scheduleRepository,
+                                   TeacherRepository teacherRepository,
+                                   TeacherUnavailabilityRepository teacherUnavailabilityRepository,
                                    SchedulePersistenceService persistenceService,
                                    OptimizerGrpcClient optimizerGrpcClient,
                                    RegistrarSoapClient registrarSoapClient) {
         this.defenseRepository = defenseRepository;
         this.slotRepository = slotRepository;
         this.scheduleRepository = scheduleRepository;
+        this.teacherRepository = teacherRepository;
+        this.teacherUnavailabilityRepository = teacherUnavailabilityRepository;
         this.persistenceService = persistenceService;
         this.optimizerGrpcClient = optimizerGrpcClient;
         this.registrarSoapClient = registrarSoapClient;
@@ -81,12 +96,21 @@ public class ScheduleWorkflowService {
             throw new BusinessRuleException("Aucun créneau disponible pour lancer l'optimisation.");
         }
 
+        List<Teacher> teachers = teacherRepository.findAllByOrderByCodeAsc();
+        boolean hasIncompleteJury = eligibleDefenses.stream().anyMatch(this::needsJuryComposition);
+        if (teachers.isEmpty() && hasIncompleteJury) {
+            throw new BusinessRuleException(
+                    "Aucun enseignant n'est enregistré pour composer automatiquement les jurys incomplets. "
+                            + "Enregistrez des enseignants via /api/v1/teachers ou renseignez les jurys manuellement."
+            );
+        }
+
         List<DefenseInput> defenseInputs = eligibleDefenses.stream()
                 .map(d -> new DefenseInput(
                         String.valueOf(d.getId()),
                         d.getSupervisorCode(),
-                        d.getPresidentCode(),
-                        d.getRapporteurCode()
+                        roleToSend(d.getPresidentCode(), d.isPresidentComposed()),
+                        roleToSend(d.getRapporteurCode(), d.isRapporteurComposed())
                 ))
                 .toList();
 
@@ -94,7 +118,9 @@ public class ScheduleWorkflowService {
                 .map(s -> new SlotInput(s.getSlotCode(), s.getRoomCode()))
                 .toList();
 
-        OptimizationResult result = optimizerGrpcClient.optimizeSchedule(defenseInputs, slotInputs);
+        List<TeacherInput> teacherInputs = buildTeacherInputs(teachers);
+
+        OptimizationResult result = optimizerGrpcClient.optimizeSchedule(defenseInputs, slotInputs, teacherInputs);
 
         ScheduleStatus scheduleStatus = result.fallbackUsed()
                 ? ScheduleStatus.UNOPTIMIZED_FALLBACK
@@ -155,6 +181,11 @@ public class ScheduleWorkflowService {
                     || defense.getAssignedSlotCode() == null || defense.getAssignedRoomCode() == null) {
                 throw new BusinessRuleException(
                         "La demande " + defense.getId() + " ne dispose pas de toutes les informations requises pour la publication."
+                );
+            }
+            if (hasIncompleteJury(defense)) {
+                throw new BusinessRuleException(
+                        "La demande " + defense.getId() + " ne peut pas être publiée car son jury est incomplet."
                 );
             }
         }
@@ -227,6 +258,71 @@ public class ScheduleWorkflowService {
                 publishedItems.size(),
                 publishedItems
         );
+    }
+
+    private List<TeacherInput> buildTeacherInputs(List<Teacher> teachers) {
+        if (teachers.isEmpty()) {
+            return List.of();
+        }
+
+        Map<String, Set<String>> unavailableByTeacher = new HashMap<>();
+        for (TeacherUnavailability unavailability : teacherUnavailabilityRepository.findAll()) {
+            unavailableByTeacher
+                    .computeIfAbsent(unavailability.getTeacherCode(), k -> new LinkedHashSet<>())
+                    .add(unavailability.getSlotCode());
+        }
+
+        List<DefenseRequest> publishedDefenses = defenseRepository.findByStatusOrderByIdAsc(DefenseStatus.PUBLISHED);
+        for (DefenseRequest published : publishedDefenses) {
+            String slotCode = published.getAssignedSlotCode();
+            if (isBlank(slotCode)) {
+                continue;
+            }
+            addPublishedSlotUnavailability(unavailableByTeacher, published.getSupervisorCode(), slotCode);
+            addPublishedSlotUnavailability(unavailableByTeacher, published.getPresidentCode(), slotCode);
+            addPublishedSlotUnavailability(unavailableByTeacher, published.getRapporteurCode(), slotCode);
+        }
+
+        return teachers.stream()
+                .map(t -> new TeacherInput(
+                        t.getCode(),
+                        List.copyOf(unavailableByTeacher.getOrDefault(t.getCode(), Set.of()))
+                ))
+                .toList();
+    }
+
+    private void addPublishedSlotUnavailability(Map<String, Set<String>> unavailableByTeacher,
+                                                String teacherCode,
+                                                String slotCode) {
+        if (!isBlank(teacherCode)) {
+            unavailableByTeacher
+                    .computeIfAbsent(teacherCode, k -> new LinkedHashSet<>())
+                    .add(slotCode);
+        }
+    }
+
+    private boolean needsJuryComposition(DefenseRequest defense) {
+        return isBlank(defense.getPresidentCode())
+                || defense.isPresidentComposed()
+                || isBlank(defense.getRapporteurCode())
+                || defense.isRapporteurComposed();
+    }
+
+    private boolean hasIncompleteJury(DefenseRequest defense) {
+        return isBlank(defense.getSupervisorCode())
+                || isBlank(defense.getPresidentCode())
+                || isBlank(defense.getRapporteurCode());
+    }
+
+    private String roleToSend(String code, boolean composed) {
+        if (composed || isBlank(code)) {
+            return "";
+        }
+        return code;
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private void validatePublishable(DefenseSchedule schedule) {
