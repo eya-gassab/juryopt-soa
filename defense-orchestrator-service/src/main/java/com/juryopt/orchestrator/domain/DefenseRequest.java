@@ -29,11 +29,17 @@ public class DefenseRequest {
     @Column(name = "supervisor_code", length = 20, nullable = false)
     private String supervisorCode;
 
-    @Column(name = "president_code", length = 20, nullable = false)
+    @Column(name = "president_code", length = 20, nullable = true)
     private String presidentCode;
 
-    @Column(name = "rapporteur_code", length = 20, nullable = false)
+    @Column(name = "rapporteur_code", length = 20, nullable = true)
     private String rapporteurCode;
+
+    @Column(name = "president_composed", nullable = true)
+    private Boolean presidentComposed;
+
+    @Column(name = "rapporteur_composed", nullable = true)
+    private Boolean rapporteurComposed;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", length = 40, nullable = false)
@@ -73,6 +79,8 @@ public class DefenseRequest {
     public String getSupervisorCode() { return supervisorCode; }
     public String getPresidentCode() { return presidentCode; }
     public String getRapporteurCode() { return rapporteurCode; }
+    public boolean isPresidentComposed() { return Boolean.TRUE.equals(presidentComposed); }
+    public boolean isRapporteurComposed() { return Boolean.TRUE.equals(rapporteurComposed); }
     public DefenseStatus getStatus() { return status; }
     public String getClearanceToken() { return clearanceToken; }
     public String getRegistryCode() { return registryCode; }
@@ -85,6 +93,8 @@ public class DefenseRequest {
     public void setSupervisorCode(String supervisorCode) { this.supervisorCode = supervisorCode; }
     public void setPresidentCode(String presidentCode) { this.presidentCode = presidentCode; }
     public void setRapporteurCode(String rapporteurCode) { this.rapporteurCode = rapporteurCode; }
+    public void setPresidentComposed(Boolean presidentComposed) { this.presidentComposed = presidentComposed; }
+    public void setRapporteurComposed(Boolean rapporteurComposed) { this.rapporteurComposed = rapporteurComposed; }
     public void setStatus(DefenseStatus status) { this.status = status; }
     public void setClearanceToken(String clearanceToken) { this.clearanceToken = clearanceToken; }
     public void setRegistryCode(String registryCode) { this.registryCode = registryCode; }

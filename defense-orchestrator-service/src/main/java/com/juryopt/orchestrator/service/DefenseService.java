@@ -138,6 +138,8 @@ public class DefenseService {
         existing.setSupervisorCode(dto.supervisorCode());
         existing.setPresidentCode(dto.presidentCode());
         existing.setRapporteurCode(dto.rapporteurCode());
+        existing.setPresidentComposed(false);
+        existing.setRapporteurComposed(false);
 
         return DefenseResponseDto.from(defenseRepository.save(existing));
     }
@@ -166,9 +168,15 @@ public class DefenseService {
     }
 
     private void validateDistinctJury(DefenseRequestDto dto) {
-        if (dto.supervisorCode().equals(dto.presidentCode())
-                || dto.supervisorCode().equals(dto.rapporteurCode())
-                || dto.presidentCode().equals(dto.rapporteurCode())) {
+        String sup = dto.supervisorCode();
+        String pres = dto.presidentCode();
+        String rap = dto.rapporteurCode();
+
+        boolean supEqualsPres = sup != null && sup.equals(pres);
+        boolean supEqualsRap = sup != null && sup.equals(rap);
+        boolean presEqualsRap = pres != null && pres.equals(rap);
+
+        if (supEqualsPres || supEqualsRap || presEqualsRap) {
             throw new BusinessRuleException(
                     "Les trois membres du jury (encadrant, président, rapporteur) doivent être distincts."
             );

@@ -266,4 +266,65 @@ class DefenseServiceTest {
 
         verify(defenseRepository, never()).delete(any());
     }
+
+    // ---------- Nouveaux tests O5 ----------
+
+    @Test
+    void create_whenPresidentAndRapporteurAreNull_shouldSucceedWithoutNpe() {
+        DefenseRequestDto dto = new DefenseRequestDto(
+                "ETU-2026-001", null, "Plateforme SOA JuryOpt",
+                "PROF-01", null, null
+        );
+        when(defenseRepository.existsByStudentMatricule("ETU-2026-001")).thenReturn(false);
+        when(registrarSoapClient.verifyEligibility("ETU-2026-001"))
+                .thenReturn(ClearanceResult.verified("Amine Ben Salem", "CLR-12345678"));
+        when(defenseRepository.save(any(DefenseRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        DefenseResponseDto result = defenseService.create(dto);
+
+        assertThat(result.status()).isEqualTo(DefenseStatus.ELIGIBLE);
+        assertThat(result.supervisorCode()).isEqualTo("PROF-01");
+        assertThat(result.presidentCode()).isNull();
+        assertThat(result.rapporteurCode()).isNull();
+    }
+
+    @Test
+    void create_whenSupervisorEqualsPresidentAndRapporteurIsNull_shouldRejectDuplicateJury() {
+        DefenseRequestDto dto = new DefenseRequestDto(
+                "ETU-2026-001", null, "Plateforme SOA JuryOpt",
+                "PROF-01", "PROF-01", null
+        );
+
+        assertThatThrownBy(() -> defenseService.create(dto))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("distincts");
+
+        verify(defenseRepository, never()).save(any());
+        verifyNoInteractions(registrarSoapClient);
+    }
+
+    @Test
+    void update_shouldResetComposedFlagsToFalse() {
+        DefenseRequest existing = new DefenseRequest(
+                "ETU-2026-001", "Amine Ben Salem", "Ancien titre",
+                "PROF-01", "PROF-02", "PROF-03", DefenseStatus.ELIGIBLE
+        );
+        existing.setPresidentComposed(true);
+        existing.setRapporteurComposed(true);
+
+        DefenseRequestDto dto = new DefenseRequestDto(
+                "ETU-2026-001", "Amine Ben Salem", "Nouveau titre PFE",
+                "PROF-01", "PROF-04", null
+        );
+        when(defenseRepository.findById(1L)).thenReturn(Optional.of(existing));
+        when(defenseRepository.existsByStudentMatriculeAndIdNot("ETU-2026-001", 1L)).thenReturn(false);
+        when(defenseRepository.save(any(DefenseRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        defenseService.update(1L, dto);
+
+        assertThat(existing.getPresidentCode()).isEqualTo("PROF-04");
+        assertThat(existing.getRapporteurCode()).isNull();
+        assertThat(existing.isPresidentComposed()).isFalse();
+        assertThat(existing.isRapporteurComposed()).isFalse();
+    }
 }

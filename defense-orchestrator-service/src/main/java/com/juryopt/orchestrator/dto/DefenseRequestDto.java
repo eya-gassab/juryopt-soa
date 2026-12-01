@@ -26,13 +26,11 @@ public record DefenseRequestDto(
         @Pattern(regexp = "^PROF-\\d{2,4}$", message = "Format attendu : PROF-NN (ex. PROF-01)")
         String supervisorCode,
 
-        @Schema(example = "PROF-02")
-        @NotBlank(message = "Le code président est obligatoire")
+        @Schema(example = "PROF-02", nullable = true)
         @Pattern(regexp = "^PROF-\\d{2,4}$", message = "Format attendu : PROF-NN (ex. PROF-02)")
         String presidentCode,
 
-        @Schema(example = "PROF-03")
-        @NotBlank(message = "Le code rapporteur est obligatoire")
+        @Schema(example = "PROF-03", nullable = true)
         @Pattern(regexp = "^PROF-\\d{2,4}$", message = "Format attendu : PROF-NN (ex. PROF-03)")
         String rapporteurCode
 ) {
