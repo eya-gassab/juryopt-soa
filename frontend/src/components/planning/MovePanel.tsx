@@ -11,6 +11,8 @@ interface MovePanelProps {
   selectedDefense: Defense | null;
   slots: Slot[];
   defenses: Defense[];
+  requestedTargetSlot?: { slotCode: string; roomCode: string } | null;
+  onTargetSlotChange?: (slot: { slotCode: string; roomCode: string } | null) => void;
   onMoved: () => void;
   onClearSelection: () => void;
 }
@@ -19,6 +21,8 @@ export function MovePanel({
   selectedDefense,
   slots,
   defenses,
+  requestedTargetSlot,
+  onTargetSlotChange,
   onMoved,
   onClearSelection,
 }: MovePanelProps) {
@@ -61,12 +65,31 @@ export function MovePanel({
     setConflicts([]);
     setErrorMessage(null);
     setSuccessMessage(null);
-    if (freeSlots.length > 0) {
-      setTargetKey(`${freeSlots[0].slotCode}::${freeSlots[0].roomCode}`);
-    } else {
-      setTargetKey('');
+  }, [selectedDefense?.id]);
+
+  useEffect(() => {
+    if (requestedTargetSlot) {
+      const requestedKey = `${requestedTargetSlot.slotCode}::${requestedTargetSlot.roomCode}`;
+      const isValidFreeSlot = freeSlots.some(
+        (s) => `${s.slotCode}::${s.roomCode}` === requestedKey,
+      );
+      if (isValidFreeSlot) {
+        setTargetKey(requestedKey);
+        return;
+      }
     }
-  }, [selectedDefense?.id, freeSlots]);
+
+    const stillExists = freeSlots.some(
+      (s) => `${s.slotCode}::${s.roomCode}` === targetKey,
+    );
+    if (!stillExists) {
+      setTargetKey(
+        freeSlots.length > 0
+          ? `${freeSlots[0].slotCode}::${freeSlots[0].roomCode}`
+          : '',
+      );
+    }
+  }, [requestedTargetSlot, freeSlots, targetKey]);
 
   const moveMutation = useMutation({
     mutationFn: ({
@@ -181,7 +204,14 @@ export function MovePanel({
               <select
                 id="move-target-slot"
                 value={targetKey}
-                onChange={(e) => setTargetKey(e.target.value)}
+                onChange={(e) => {
+                  const nextKey = e.target.value;
+                  setTargetKey(nextKey);
+                  const [slotCode, roomCode] = nextKey.split('::');
+                  onTargetSlotChange?.(
+                    slotCode && roomCode ? { slotCode, roomCode } : null,
+                  );
+                }}
                 disabled={freeSlots.length === 0 || moveMutation.isPending}
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-100 disabled:text-slate-500"
               >

@@ -45,15 +45,38 @@ function formatMovedLabel(count: number): string {
   return `${count} soutenances déplacées`;
 }
 
+interface CachedOptimizationState {
+  run: OptimizationRun;
+  showMoves: boolean;
+}
+
+const LATEST_RUN_QUERY_KEY = ['latest-optimization-run'] as const;
+
 export function PlanningScreen() {
   const queryClient = useQueryClient();
   const { formatError } = useApiError();
 
-  const [latestRun, setLatestRun] = useState<OptimizationRun | null>(null);
-  const [showMovesCard, setShowMovesCard] = useState(false);
+  const latestRunQuery = useQuery<CachedOptimizationState | null>({
+    queryKey: LATEST_RUN_QUERY_KEY,
+    queryFn: () =>
+      queryClient.getQueryData<CachedOptimizationState | null>(
+        LATEST_RUN_QUERY_KEY,
+      ) ?? null,
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+
+  const latestRun = latestRunQuery.data?.run ?? null;
+  const showMovesCard = latestRunQuery.data?.showMoves ?? false;
+
   const [selectedDefenseId, setSelectedDefenseId] = useState<number | null>(
     null,
   );
+  const [selectedTargetSlot, setSelectedTargetSlot] = useState<{
+    slotCode: string;
+    roomCode: string;
+  } | null>(null);
   const [optimizeError, setOptimizeError] = useState<string | null>(null);
 
   const [withdrawalTeacher, setWithdrawalTeacher] = useState('');
@@ -116,8 +139,10 @@ export function PlanningScreen() {
     mutationFn: runOptimization,
     onSuccess: (run) => {
       setOptimizeError(null);
-      setLatestRun(run);
-      setShowMovesCard(run.movedCount > 0);
+      queryClient.setQueryData<CachedOptimizationState>(LATEST_RUN_QUERY_KEY, {
+        run,
+        showMoves: run.movedCount > 0,
+      });
       invalidatePlanningQueries();
     },
     onError: (error) => {
@@ -139,8 +164,10 @@ export function PlanningScreen() {
     onSuccess: (run) => {
       setWithdrawalError(null);
       setOptimizeError(null);
-      setLatestRun(run);
-      setShowMovesCard(true);
+      queryClient.setQueryData<CachedOptimizationState>(LATEST_RUN_QUERY_KEY, {
+        run,
+        showMoves: true,
+      });
       invalidatePlanningQueries();
     },
     onError: (error) => {
@@ -252,7 +279,14 @@ export function PlanningScreen() {
             slots={slots}
             defenses={defenses}
             selectedDefenseId={selectedDefenseId}
-            onSelectDefense={(defense) => setSelectedDefenseId(defense.id)}
+            selectedTargetSlot={selectedTargetSlot}
+            onSelectDefense={(defense) => {
+              setSelectedDefenseId(defense.id);
+              setSelectedTargetSlot(null);
+            }}
+            onSelectFreeSlot={(slotCode, roomCode) =>
+              setSelectedTargetSlot({ slotCode, roomCode })
+            }
           />
         </div>
 
@@ -261,8 +295,16 @@ export function PlanningScreen() {
             selectedDefense={selectedDefense}
             slots={slots}
             defenses={defenses}
-            onMoved={invalidatePlanningQueries}
-            onClearSelection={() => setSelectedDefenseId(null)}
+            requestedTargetSlot={selectedTargetSlot}
+            onTargetSlotChange={setSelectedTargetSlot}
+            onMoved={() => {
+              setSelectedTargetSlot(null);
+              invalidatePlanningQueries();
+            }}
+            onClearSelection={() => {
+              setSelectedDefenseId(null);
+              setSelectedTargetSlot(null);
+            }}
           />
 
           {/* Formulaire Désistement */}

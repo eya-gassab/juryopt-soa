@@ -6,7 +6,9 @@ interface PlanningGridProps {
   slots: Slot[];
   defenses: Defense[];
   selectedDefenseId: number | null;
+  selectedTargetSlot?: { slotCode: string; roomCode: string } | null;
   onSelectDefense: (defense: Defense) => void;
+  onSelectFreeSlot?: (slotCode: string, roomCode: string) => void;
 }
 
 export function parseSlotCode(slotCode: string): { date: string; time: string } {
@@ -18,7 +20,9 @@ export function PlanningGrid({
   slots,
   defenses,
   selectedDefenseId,
+  selectedTargetSlot,
   onSelectDefense,
+  onSelectFreeSlot,
 }: PlanningGridProps) {
   const { slotCodes, roomCodes, slotLookup, placedLookup } = useMemo(() => {
     const slotCodeSet = new Set<string>();
@@ -123,6 +127,43 @@ export function PlanningGrid({
                       }
 
                       if (cellDefenses.length === 0) {
+                        const isTargetSelected =
+                          selectedTargetSlot?.slotCode === slot.slotCode &&
+                          selectedTargetSlot?.roomCode === slot.roomCode;
+                        const canSelectTarget =
+                          selectedDefenseId !== null &&
+                          slot.available &&
+                          Boolean(onSelectFreeSlot);
+
+                        if (canSelectTarget) {
+                          return (
+                            <td key={key} className="px-3 py-3">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSelectFreeSlot?.(slot.slotCode, slot.roomCode)
+                                }
+                                className={`flex min-h-[76px] w-full flex-col items-center justify-center rounded-lg border border-dashed text-xs transition-colors ${
+                                  isTargetSelected
+                                    ? 'border-indigo-600 bg-indigo-50 font-semibold text-indigo-700 ring-1 ring-indigo-600'
+                                    : 'border-slate-300 bg-slate-50/70 text-slate-500 hover:border-indigo-400 hover:bg-indigo-50/40 hover:text-indigo-700'
+                                }`}
+                              >
+                                <span>
+                                  {isTargetSelected
+                                    ? 'Cible sélectionnée'
+                                    : 'Libre'}
+                                </span>
+                                <span className="mt-0.5 text-[10px] opacity-80">
+                                  {isTargetSelected
+                                    ? 'Confirmer dans Déplacer vers'
+                                    : 'Cliquer pour cibler'}
+                                </span>
+                              </button>
+                            </td>
+                          );
+                        }
+
                         return (
                           <td key={key} className="px-3 py-3">
                             <div

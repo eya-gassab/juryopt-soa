@@ -2,11 +2,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   FileCheck2,
   Printer,
   RefreshCw,
+  Search,
   Send,
+  X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { ApiError } from '../api/client';
@@ -93,6 +97,8 @@ export function PublicationScreen() {
     useState<PublicationResult | null>(null);
   const [isUnavailable503, setIsUnavailable503] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
+  const [convocationFilter, setConvocationFilter] = useState('');
+  const [isConvocationsExpanded, setIsConvocationsExpanded] = useState(false);
 
   const schedulesQuery = useQuery({
     queryKey: ['schedules'],
@@ -129,6 +135,32 @@ export function PublicationScreen() {
     () => allDefenses.filter((d) => d.status === 'PUBLISHED'),
     [allDefenses],
   );
+
+  const normalizedConvocationFilter = convocationFilter.trim().toLowerCase();
+
+  const matchingConvocationIds = useMemo(() => {
+    const matched = publishedDefenses.filter((d) => {
+      if (!normalizedConvocationFilter) return true;
+      return (
+        d.studentMatricule.toLowerCase().includes(normalizedConvocationFilter) ||
+        (d.studentName ?? '').toLowerCase().includes(normalizedConvocationFilter) ||
+        (d.assignedRoomCode ?? '')
+          .toLowerCase()
+          .includes(normalizedConvocationFilter) ||
+        (d.registryCode ?? '').toLowerCase().includes(normalizedConvocationFilter)
+      );
+    });
+
+    const visibleSlice =
+      isConvocationsExpanded || normalizedConvocationFilter
+        ? matched
+        : matched.slice(0, 6);
+
+    return {
+      totalMatched: matched.length,
+      visibleIds: new Set(visibleSlice.map((d) => d.id)),
+    };
+  }, [publishedDefenses, normalizedConvocationFilter, isConvocationsExpanded]);
 
   function invalidateAfterPublishAttempt() {
     void queryClient.invalidateQueries({ queryKey: ['schedules'] });
@@ -379,7 +411,7 @@ export function PublicationScreen() {
 
       {/* Convocations imprimables (une page par étudiant PUBLISHED) */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between gap-2 print:hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4 shadow-sm print:hidden">
           <div className="flex items-center gap-2">
             <FileCheck2 className="h-5 w-5 text-indigo-600" />
             <div>
@@ -387,11 +419,56 @@ export function PublicationScreen() {
                 Convocations officielles ({publishedDefenses.length})
               </h3>
               <p className="text-xs text-slate-500">
-                Aperçu des fiches prêtes pour l&apos;impression (1 convocation par
-                page).
+                Aperçu filtrable à l&apos;écran — toutes les convocations restent
+                incluses lors de l&apos;impression (1 par page).
               </p>
             </div>
           </div>
+
+          {publishedDefenses.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={convocationFilter}
+                  onChange={(e) => setConvocationFilter(e.target.value)}
+                  placeholder="Filtrer (matricule, nom, salle, REG…)"
+                  className="w-full rounded-lg border border-slate-300 py-1.5 pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                />
+                {convocationFilter && (
+                  <button
+                    type="button"
+                    aria-label="Effacer le filtre des convocations"
+                    onClick={() => setConvocationFilter('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {publishedDefenses.length > 6 && !normalizedConvocationFilter && (
+                <button
+                  type="button"
+                  onClick={() => setIsConvocationsExpanded((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  {isConvocationsExpanded ? (
+                    <>
+                      <ChevronUp className="h-3.5 w-3.5" />
+                      Réduire (6/{publishedDefenses.length})
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="h-3.5 w-3.5" />
+                      Tout afficher ({publishedDefenses.length})
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {publishedDefenses.length === 0 ? (
@@ -401,22 +478,35 @@ export function PublicationScreen() {
             codes <code>REG-...</code>.
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 print:block print:space-y-0">
-            {publishedDefenses.map((defense) => {
-              const { date, time } = formatDateSlot(defense.assignedSlotCode);
-              const supervisor = teacherByCode.get(defense.supervisorCode);
-              const president = defense.presidentCode
-                ? teacherByCode.get(defense.presidentCode)
-                : undefined;
-              const rapporteur = defense.rapporteurCode
-                ? teacherByCode.get(defense.rapporteurCode)
-                : undefined;
+          <>
+            {matchingConvocationIds.totalMatched === 0 && (
+              <div className="rounded-xl border border-dashed border-slate-200 bg-white px-6 py-8 text-center text-sm text-slate-500 print:hidden">
+                Aucune convocation ne correspond à « {convocationFilter} » à
+                l&apos;écran (toutes les {publishedDefenses.length} convocations
+                restent imprimables).
+              </div>
+            )}
 
-              return (
-                <article
-                  key={defense.id}
-                  className="convocation-page rounded-xl border border-slate-200 bg-white p-6 shadow-sm print:rounded-none print:border print:p-8"
-                >
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 print:block print:space-y-0">
+              {publishedDefenses.map((defense) => {
+                const { date, time } = formatDateSlot(defense.assignedSlotCode);
+                const supervisor = teacherByCode.get(defense.supervisorCode);
+                const president = defense.presidentCode
+                  ? teacherByCode.get(defense.presidentCode)
+                  : undefined;
+                const rapporteur = defense.rapporteurCode
+                  ? teacherByCode.get(defense.rapporteurCode)
+                  : undefined;
+                const isVisibleOnScreen =
+                  matchingConvocationIds.visibleIds.has(defense.id);
+
+                return (
+                  <article
+                    key={defense.id}
+                    className={`convocation-page rounded-xl border border-slate-200 bg-white p-6 shadow-sm print:rounded-none print:border print:p-8 ${
+                      isVisibleOnScreen ? 'block' : 'hidden print:block'
+                    }`}
+                  >
                   <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
                     <div>
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600">
@@ -505,9 +595,10 @@ export function PublicationScreen() {
                     </div>
                   </div>
                 </article>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </section>
     </div>
