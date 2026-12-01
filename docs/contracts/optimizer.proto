@@ -12,7 +12,7 @@ service ScheduleOptimizer {
 
   // Streaming serveur : calcule un planning sans conflit et diffuse la progression.
   // Erreurs : INVALID_ARGUMENT (entrée vide ou invalide),
-  //           FAILED_PRECONDITION (moins de créneaux que de soutenances).
+  //           FAILED_PRECONDITION (planning infaisable ou moins de créneaux que de soutenances).
   rpc OptimizeSchedule(OptimizeScheduleRequest) returns (stream OptimizationProgress);
 }
 
@@ -55,8 +55,8 @@ message EvaluateScheduleResponse {
 message DefenseItem {
   string request_id = 1;
   string supervisor_code = 2;
-  string president_code = 3;
-  string rapporteur_code = 4;
+  string president_code = 3;         // vide = « à composer »
+  string rapporteur_code = 4;        // vide = « à composer »
 }
 
 message SlotItem {
@@ -64,9 +64,15 @@ message SlotItem {
   string room_code = 2;
 }
 
+message TeacherItem {
+  string code = 1;
+  repeated string unavailable_slot_codes = 2;
+}
+
 message OptimizeScheduleRequest {
   repeated DefenseItem defenses = 1;
   repeated SlotItem slots = 2;
+  repeated TeacherItem teachers = 3;
 }
 
 enum OptimizationStage {
@@ -74,6 +80,7 @@ enum OptimizationStage {
   GREEDY_PLACEMENT = 1;
   LOAD_BALANCING_PASS = 2;
   COMPLETED = 3;
+  JURY_COMPOSITION = 4;
 }
 
 message OptimizationProgress {
