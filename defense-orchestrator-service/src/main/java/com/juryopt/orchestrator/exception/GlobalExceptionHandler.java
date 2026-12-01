@@ -13,6 +13,32 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    @ExceptionHandler(EligibilityRejectedException.class)
+    public ProblemDetail handleEligibilityRejected(EligibilityRejectedException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(
+                HttpStatus.UNPROCESSABLE_ENTITY,
+                ex.getMessage()
+        );
+        problemDetail.setTitle("Eligibility Rejected");
+        problemDetail.setProperty("reason", ex.getReason());
+        problemDetail.setProperty("studentMatricule", ex.getStudentMatricule());
+        problemDetail.setProperty("creditsEarned", ex.getCreditsEarned());
+        problemDetail.setProperty("requiredCredits", ex.getRequiredCredits());
+        return problemDetail;
+    }
+
+    @ExceptionHandler(StudentNotFoundException.class)
+    public ProblemDetail handleStudentNotFound(StudentNotFoundException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(
+                HttpStatus.NOT_FOUND,
+                ex.getMessage()
+        );
+        problemDetail.setTitle("Student Not Found");
+        problemDetail.setProperty("reason", "STUDENT_NOT_FOUND");
+        problemDetail.setProperty("studentMatricule", ex.getStudentMatricule());
+        return problemDetail;
+    }
+
     @ExceptionHandler(ResourceNotFoundException.class)
     public ProblemDetail handleNotFound(ResourceNotFoundException ex) {
         ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());

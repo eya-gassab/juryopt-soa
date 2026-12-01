@@ -22,6 +22,8 @@ import com.juryopt.orchestrator.client.RegistrarSoapClient.RegistrationResult;
 import com.juryopt.orchestrator.dto.OptimizationStepDto;
 import com.juryopt.orchestrator.dto.ProposedAssignmentDto;
 import com.juryopt.orchestrator.exception.BusinessRuleException;
+import com.juryopt.orchestrator.exception.EligibilityRejectedException;
+import com.juryopt.orchestrator.exception.StudentNotFoundException;
 import com.juryopt.orchestrator.repository.DefenseRequestRepository;
 import com.juryopt.orchestrator.repository.DefenseScheduleRepository;
 import com.juryopt.orchestrator.repository.DefenseSlotRepository;
@@ -283,6 +285,61 @@ class OrchestratorRestIntegrationTest {
                 .andExpect(jsonPath("$.status").value(409));
 
         assertThat(defenseRepository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void createDefense_whenEligibilityRejectedWithAdminHold_shouldReturn422WithReason() throws Exception {
+        when(registrarSoapClient.verifyEligibility("ETU-2026-006"))
+                .thenThrow(new EligibilityRejectedException(
+                        "ETU-2026-006", "ADMIN_HOLD", 150, 180,
+                        "Étudiant bloqué par l'administration"
+                ));
+
+        mockMvc.perform(post("/api/v1/defenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "studentMatricule": "ETU-2026-006",
+                                  "projectTitle": "Plateforme SOA eligibility refuse",
+                                  "supervisorCode": "PROF-01",
+                                  "presidentCode": "PROF-02",
+                                  "rapporteurCode": "PROF-03"
+                                }
+                                """))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.title").value("Eligibility Rejected"))
+                .andExpect(jsonPath("$.reason").value("ADMIN_HOLD"))
+                .andExpect(jsonPath("$.studentMatricule").value("ETU-2026-006"))
+                .andExpect(jsonPath("$.creditsEarned").value(150))
+                .andExpect(jsonPath("$.requiredCredits").value(180));
+
+        assertThat(defenseRepository.count()).isZero();
+    }
+
+    @Test
+    void createDefense_whenStudentNotFound_shouldReturn404WithReason() throws Exception {
+        when(registrarSoapClient.verifyEligibility("ETU-2026-007"))
+                .thenThrow(new StudentNotFoundException(
+                        "ETU-2026-007", "Étudiant inconnu auprès de la scolarité"
+                ));
+
+        mockMvc.perform(post("/api/v1/defenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "studentMatricule": "ETU-2026-007",
+                                  "projectTitle": "Plateforme SOA etudiant inconnu",
+                                  "supervisorCode": "PROF-01"
+                                }
+                                """))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.title").value("Student Not Found"))
+                .andExpect(jsonPath("$.reason").value("STUDENT_NOT_FOUND"))
+                .andExpect(jsonPath("$.studentMatricule").value("ETU-2026-007"));
+
+        assertThat(defenseRepository.count()).isZero();
     }
 
     // ---------- Nouveaux tests O5 ----------
