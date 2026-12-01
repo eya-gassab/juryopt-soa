@@ -1,0 +1,11 @@
+matricule,titre,encadrant,president,rapporteur
+ETU-2026-001,Plateforme SOA de planification des soutenances,PROF-01,PROF-02,PROF-03
+ETU-2026-002,Système distribué tolérant aux pannes,PROF-04,PROF-05,PROF-06
+ETU-2026-003,Détection d'anomalies sur flux temps réel,PROF-07,PROF-08,PROF-09
+ETU-2026-004,Orchestrateur Kubernetes pour microservices Spring,PROF-10,PROF-11,PROF-12
+ETU-2026-005,Analyse prédictive des flux IoT,PROF-01,PROF-03,PROF-05
+ETU-2026-006,Application mobile de gestion universitaire,PROF-02,PROF-04,PROF-06
+ETU-2026-007,Moteur de recommandation académique par graphes,PROF-13,PROF-14,PROF-01
+ETU-2026-008,Portail sécurisé de signature électronique PFE,PROF-03,PROF-07,PROF-11
+ETU-2026-009,Passerelle API et télémétrie OpenTelemetry,PROF-05
+ETU-2099-999,Sujet de soutenance pour matricule inexistant,PROF-02,PROF-06,PROF-10
