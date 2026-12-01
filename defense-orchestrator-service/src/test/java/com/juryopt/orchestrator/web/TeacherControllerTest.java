@@ -1,5 +1,6 @@
 package com.juryopt.orchestrator.web;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -169,5 +170,16 @@ class TeacherControllerTest {
 
         mockMvc.perform(delete("/api/v1/teachers/PROF-02/unavailabilities/5"))
                 .andExpect(status().isNotFound());
+    }
+
+    // ---------- Nouveau test O5 ----------
+
+    @Test
+    void deleteUnavailability_withNonNumericId_returns400ProblemDetail() throws Exception {
+        mockMvc.perform(delete("/api/v1/teachers/PROF-01/unavailabilities/abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.title").value("Invalid Parameter"))
+                .andExpect(jsonPath("$.detail", containsString("abc")));
     }
 }
