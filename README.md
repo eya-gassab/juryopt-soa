@@ -96,26 +96,32 @@ Contrats complets dans [`docs/contracts/`](docs/contracts/) : OpenAPI, `optimize
 
 ## Démarrage rapide (Docker)
 
-**Prérequis :** Docker et Docker Compose v2+, ports `3000` et `8080` libres.
+### Prérequis
+- Docker et Docker Compose (v2+)
+- Ports `3000` et `8080` disponibles
+
+### Lancer toute l'application en une commande
 
 ```bash
-cp -n .env.example .env        # puis adapter POSTGRES_PASSWORD
+cp -n .env.example .env
 docker compose up -d --build
-./docs/demo/seed.sh            # crée les 14 enseignants de démo (PROF-01 à PROF-14)
 ```
 
-> Le seed des enseignants n'est pas automatique : sans lui, l'optimisation d'une demande au jury incomplet est refusée (« aucun enseignant enregistré »).
+*(Optionnel)* Pré-remplir les 14 enseignants de démonstration (`PROF-01` à `PROF-14`) :
 
-| Accès | URL |
-|---|---|
-| Application web | `http://localhost:3000` |
-| Swagger UI | `http://localhost:8080/swagger-ui.html` |
-| Santé de l'orchestrateur | `http://localhost:8080/ops/orchestrator/health` |
+```bash
+./docs/demo/seed.sh
+```
+
+### Points d'accès
+- **Application web JuryOpt :** `http://localhost:3000`
+- **Documentation Swagger UI :** `http://localhost:8080/swagger-ui.html`
+- **Santé de l'orchestrateur :** `http://localhost:8080/ops/orchestrator/health`
 
 ### Données de démonstration
 - **Scolarité** : 30 étudiants `ETU-2026-001` à `ETU-2026-030` préchargés, dont des cas de blocage administratif et de crédits insuffisants.
 - **Étudiants à importer** : [`docs/demo/etudiants-demo.csv`](docs/demo/etudiants-demo.csv) (10 soutenances avec encadrant, président et rapporteur).
-- **Enseignants** : [`docs/demo/seed.sh`](docs/demo/seed.sh).
+- **Enseignants** : [`docs/demo/seed.sh`](docs/demo/seed.sh) (nécessaire pour composer automatiquement les jurys incomplets).
 
 ### Scénario de démonstration conseillé
 1. Importer le CSV et observer les verdicts d'éligibilité.
