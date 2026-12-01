@@ -1,13 +1,17 @@
 package com.juryopt.orchestrator.service;
 
+import com.juryopt.orchestrator.domain.DefenseRequest;
+import com.juryopt.orchestrator.domain.DefenseStatus;
 import com.juryopt.orchestrator.domain.Teacher;
 import com.juryopt.orchestrator.domain.TeacherUnavailability;
 import com.juryopt.orchestrator.dto.TeacherRequestDto;
 import com.juryopt.orchestrator.dto.TeacherResponseDto;
 import com.juryopt.orchestrator.dto.UnavailabilityRequestDto;
 import com.juryopt.orchestrator.dto.UnavailabilityResponseDto;
+import com.juryopt.orchestrator.exception.BusinessRuleException;
 import com.juryopt.orchestrator.exception.DuplicateResourceException;
 import com.juryopt.orchestrator.exception.ResourceNotFoundException;
+import com.juryopt.orchestrator.repository.DefenseRequestRepository;
 import com.juryopt.orchestrator.repository.TeacherRepository;
 import com.juryopt.orchestrator.repository.TeacherUnavailabilityRepository;
 import java.util.List;
@@ -20,13 +24,16 @@ public class TeacherService {
 
     private final TeacherRepository teacherRepository;
     private final TeacherUnavailabilityRepository unavailabilityRepository;
+    private final DefenseRequestRepository defenseRepository;
 
     public TeacherService(
             TeacherRepository teacherRepository,
-            TeacherUnavailabilityRepository unavailabilityRepository
+            TeacherUnavailabilityRepository unavailabilityRepository,
+            DefenseRequestRepository defenseRepository
     ) {
         this.teacherRepository = teacherRepository;
         this.unavailabilityRepository = unavailabilityRepository;
+        this.defenseRepository = defenseRepository;
     }
 
     @Transactional
@@ -67,6 +74,8 @@ public class TeacherService {
             );
         }
 
+        assertNotInPublishedDefense(teacherCode, slotCode);
+
         TeacherUnavailability saved = unavailabilityRepository.save(
                 new TeacherUnavailability(teacherCode, slotCode)
         );
@@ -99,6 +108,27 @@ public class TeacherService {
         if (!teacherRepository.existsByCode(teacherCode)) {
             throw new ResourceNotFoundException("Enseignant introuvable avec le code " + teacherCode + ".");
         }
+    }
+
+    private void assertNotInPublishedDefense(String teacherCode, String slotCode) {
+        List<DefenseRequest> publishedOnSlot = defenseRepository
+                .findByStatusAndAssignedSlotCode(DefenseStatus.PUBLISHED, slotCode);
+
+        for (DefenseRequest defense : publishedOnSlot) {
+            if (isInJury(defense, teacherCode)) {
+                throw new BusinessRuleException(
+                        "Impossible de déclarer l'enseignant " + teacherCode + " indisponible sur le créneau "
+                                + slotCode + " : il siège déjà dans la soutenance publiée de "
+                                + defense.getStudentMatricule() + "."
+                );
+            }
+        }
+    }
+
+    private boolean isInJury(DefenseRequest defense, String teacherCode) {
+        return teacherCode.equals(defense.getSupervisorCode())
+                || teacherCode.equals(defense.getPresidentCode())
+                || teacherCode.equals(defense.getRapporteurCode());
     }
 
     private String normalizeEmail(String email) {

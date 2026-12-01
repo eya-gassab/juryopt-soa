@@ -56,8 +56,15 @@ public class OptimizerGrpcClient {
             String requestId,
             String supervisorCode,
             String presidentCode,
-            String rapporteurCode
+            String rapporteurCode,
+            String preferredSlotCode,
+            String preferredRoomCode,
+            String preferredPresidentCode,
+            String preferredRapporteurCode
     ) {
+        public DefenseInput(String requestId, String supervisorCode, String presidentCode, String rapporteurCode) {
+            this(requestId, supervisorCode, presidentCode, rapporteurCode, "", "", "", "");
+        }
     }
 
     public record SlotInput(String slotCode, String roomCode) {
@@ -101,6 +108,10 @@ public class OptimizerGrpcClient {
                     .setSupervisorCode(nullToEmpty(defense.supervisorCode()))
                     .setPresidentCode(nullToEmpty(defense.presidentCode()))
                     .setRapporteurCode(nullToEmpty(defense.rapporteurCode()))
+                    .setPreferredSlotCode(nullToEmpty(defense.preferredSlotCode()))
+                    .setPreferredRoomCode(nullToEmpty(defense.preferredRoomCode()))
+                    .setPreferredPresidentCode(nullToEmpty(defense.preferredPresidentCode()))
+                    .setPreferredRapporteurCode(nullToEmpty(defense.preferredRapporteurCode()))
                     .build());
         }
         for (SlotInput slot : slots) {

@@ -259,4 +259,65 @@ class OptimizerGrpcClientResilienceTest {
         assertThat(captor.getValue().getAssignments(0).getPresidentCode()).isEmpty();
         assertThat(captor.getValue().getAssignments(0).getRapporteurCode()).isEmpty();
     }
+
+    // ---------- Nouveaux tests replanification stable ----------
+
+    @Test
+    void optimizeSchedule_withPreferredFieldsAndNulls_shouldSendPreferencesAndConvertNullToEmpty() {
+        List<DefenseInput> inputs = List.of(
+                new DefenseInput("1", "PROF-01", "", "", "2026-12-08_09:00", "SALLE-A1", "PROF-02", null)
+        );
+        List<SlotInput> oneSlot = List.of(new SlotInput("2026-12-08_09:00", "SALLE-A1"));
+
+        OptimizationProgress completed = OptimizationProgress.newBuilder()
+                .setStage(OptimizationStage.COMPLETED)
+                .setAssignedCount(1)
+                .setConflictCount(0)
+                .addAssignments(ProposedAssignment.newBuilder()
+                        .setRequestId("1").setSlotCode("2026-12-08_09:00").setRoomCode("SALLE-A1")
+                        .setSupervisorCode("PROF-01").setPresidentCode("PROF-02").setRapporteurCode("PROF-03")
+                        .build())
+                .build();
+        when(blockingStub.optimizeSchedule(any())).thenReturn(List.of(completed).iterator());
+
+        optimizerGrpcClient.optimizeSchedule(inputs, oneSlot, List.of());
+
+        ArgumentCaptor<OptimizeScheduleRequest> captor = ArgumentCaptor.forClass(OptimizeScheduleRequest.class);
+        verify(blockingStub).optimizeSchedule(captor.capture());
+
+        var sentDefense = captor.getValue().getDefenses(0);
+        assertThat(sentDefense.getPreferredSlotCode()).isEqualTo("2026-12-08_09:00");
+        assertThat(sentDefense.getPreferredRoomCode()).isEqualTo("SALLE-A1");
+        assertThat(sentDefense.getPreferredPresidentCode()).isEqualTo("PROF-02");
+        assertThat(sentDefense.getPreferredRapporteurCode()).isEmpty();
+    }
+
+    @Test
+    void optimizeSchedule_withFourArgDefenseInput_shouldSendEmptyPreferences() {
+        OptimizationProgress completed = OptimizationProgress.newBuilder()
+                .setStage(OptimizationStage.COMPLETED)
+                .setAssignedCount(2)
+                .setConflictCount(0)
+                .addAssignments(ProposedAssignment.newBuilder()
+                        .setRequestId("1").setSlotCode("2026-06-15_09:00").setRoomCode("SALLE-A1")
+                        .setSupervisorCode("PROF-01").setPresidentCode("PROF-02").setRapporteurCode("PROF-03")
+                        .build())
+                .addAssignments(ProposedAssignment.newBuilder()
+                        .setRequestId("2").setSlotCode("2026-06-15_10:00").setRoomCode("SALLE-A1")
+                        .setSupervisorCode("PROF-01").setPresidentCode("PROF-04").setRapporteurCode("PROF-05")
+                        .build())
+                .build();
+        when(blockingStub.optimizeSchedule(any())).thenReturn(List.of(completed).iterator());
+
+        optimizerGrpcClient.optimizeSchedule(defenses, slots, List.of());
+
+        ArgumentCaptor<OptimizeScheduleRequest> captor = ArgumentCaptor.forClass(OptimizeScheduleRequest.class);
+        verify(blockingStub).optimizeSchedule(captor.capture());
+
+        var sentDefense = captor.getValue().getDefenses(0);
+        assertThat(sentDefense.getPreferredSlotCode()).isEmpty();
+        assertThat(sentDefense.getPreferredRoomCode()).isEmpty();
+        assertThat(sentDefense.getPreferredPresidentCode()).isEmpty();
+        assertThat(sentDefense.getPreferredRapporteurCode()).isEmpty();
+    }
 }

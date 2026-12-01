@@ -15,7 +15,9 @@ import com.juryopt.orchestrator.domain.ScheduleStatus;
 import com.juryopt.orchestrator.domain.Teacher;
 import com.juryopt.orchestrator.domain.TeacherUnavailability;
 import com.juryopt.orchestrator.dto.ConflictDto;
+import com.juryopt.orchestrator.dto.MoveDto;
 import com.juryopt.orchestrator.dto.OptimizationRunResponseDto;
+import com.juryopt.orchestrator.dto.ProposedAssignmentDto;
 import com.juryopt.orchestrator.dto.PublishedDefenseDto;
 import com.juryopt.orchestrator.dto.ScheduleEvaluationRequestDto;
 import com.juryopt.orchestrator.dto.ScheduleEvaluationResponseDto;
@@ -36,6 +38,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -106,12 +109,7 @@ public class ScheduleWorkflowService {
         }
 
         List<DefenseInput> defenseInputs = eligibleDefenses.stream()
-                .map(d -> new DefenseInput(
-                        String.valueOf(d.getId()),
-                        d.getSupervisorCode(),
-                        roleToSend(d.getPresidentCode(), d.isPresidentComposed()),
-                        roleToSend(d.getRapporteurCode(), d.isRapporteurComposed())
-                ))
+                .map(this::toDefenseInput)
                 .toList();
 
         List<SlotInput> slotInputs = availableSlots.stream()
@@ -121,6 +119,8 @@ public class ScheduleWorkflowService {
         List<TeacherInput> teacherInputs = buildTeacherInputs(teachers);
 
         OptimizationResult result = optimizerGrpcClient.optimizeSchedule(defenseInputs, slotInputs, teacherInputs);
+
+        List<MoveDto> moves = computeMoves(eligibleDefenses, result.assignments());
 
         ScheduleStatus scheduleStatus = result.fallbackUsed()
                 ? ScheduleStatus.UNOPTIMIZED_FALLBACK
@@ -144,7 +144,9 @@ public class ScheduleWorkflowService {
                 savedSchedule.getConflictCount(),
                 savedSchedule.getBalanceScore(),
                 result.steps(),
-                result.assignments()
+                result.assignments(),
+                moves.size(),
+                moves
         );
     }
 
@@ -258,6 +260,72 @@ public class ScheduleWorkflowService {
                 publishedItems.size(),
                 publishedItems
         );
+    }
+
+    private DefenseInput toDefenseInput(DefenseRequest defense) {
+        boolean hasPrevious = defense.getStatus() == DefenseStatus.SCHEDULED
+                && !isBlank(defense.getAssignedSlotCode())
+                && !isBlank(defense.getAssignedRoomCode());
+
+        String preferredSlot = hasPrevious ? defense.getAssignedSlotCode() : "";
+        String preferredRoom = hasPrevious ? defense.getAssignedRoomCode() : "";
+        String preferredPresident = hasPrevious && defense.isPresidentComposed() && !isBlank(defense.getPresidentCode())
+                ? defense.getPresidentCode()
+                : "";
+        String preferredRapporteur = hasPrevious && defense.isRapporteurComposed() && !isBlank(defense.getRapporteurCode())
+                ? defense.getRapporteurCode()
+                : "";
+
+        return new DefenseInput(
+                String.valueOf(defense.getId()),
+                defense.getSupervisorCode(),
+                roleToSend(defense.getPresidentCode(), defense.isPresidentComposed()),
+                roleToSend(defense.getRapporteurCode(), defense.isRapporteurComposed()),
+                preferredSlot,
+                preferredRoom,
+                preferredPresident,
+                preferredRapporteur
+        );
+    }
+
+    private List<MoveDto> computeMoves(List<DefenseRequest> eligibleDefenses,
+                                       List<ProposedAssignmentDto> assignments) {
+        Map<String, ProposedAssignmentDto> assignmentsById = new HashMap<>();
+        for (ProposedAssignmentDto assignment : assignments) {
+            assignmentsById.put(assignment.requestId(), assignment);
+        }
+
+        List<MoveDto> moves = new ArrayList<>();
+        for (DefenseRequest defense : eligibleDefenses) {
+            if (defense.getStatus() != DefenseStatus.SCHEDULED) {
+                continue;
+            }
+            ProposedAssignmentDto next = assignmentsById.get(String.valueOf(defense.getId()));
+            if (next == null) {
+                continue;
+            }
+
+            boolean changed = !Objects.equals(defense.getAssignedSlotCode(), next.slotCode())
+                    || !Objects.equals(defense.getAssignedRoomCode(), next.roomCode())
+                    || !Objects.equals(defense.getPresidentCode(), next.presidentCode())
+                    || !Objects.equals(defense.getRapporteurCode(), next.rapporteurCode());
+
+            if (changed) {
+                moves.add(new MoveDto(
+                        defense.getId(),
+                        defense.getStudentMatricule(),
+                        defense.getAssignedSlotCode(),
+                        defense.getAssignedRoomCode(),
+                        next.slotCode(),
+                        next.roomCode(),
+                        defense.getPresidentCode(),
+                        next.presidentCode(),
+                        defense.getRapporteurCode(),
+                        next.rapporteurCode()
+                ));
+            }
+        }
+        return moves;
     }
 
     private List<TeacherInput> buildTeacherInputs(List<Teacher> teachers) {

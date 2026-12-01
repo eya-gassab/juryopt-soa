@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.juryopt.orchestrator.domain.DefenseStatus;
 import com.juryopt.orchestrator.domain.ScheduleStatus;
+import com.juryopt.orchestrator.dto.MoveDto;
 import com.juryopt.orchestrator.dto.OptimizationRunResponseDto;
 import com.juryopt.orchestrator.dto.OptimizationStepDto;
 import com.juryopt.orchestrator.dto.ProposedAssignmentDto;
@@ -159,5 +160,53 @@ class ScheduleControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.scheduleStatus").value("PUBLISHED"))
                 .andExpect(jsonPath("$.defenses[0].registryCode").value("REG-2026-0001"));
+    }
+
+    // ---------- Nouveaux tests moves ----------
+
+    @Test
+    void postOptimizationRuns_shouldReturnMovedCountAndMovesInJson() throws Exception {
+        MoveDto move = new MoveDto(
+                1L, "ETU-2026-001",
+                "2026-06-15_09:00", "SALLE-A1",
+                "2026-06-15_10:00", "SALLE-A2",
+                "PROF-02", "PROF-02",
+                "PROF-03", "PROF-09"
+        );
+        OptimizationRunResponseDto response = new OptimizationRunResponseDto(
+                2L, LocalDateTime.of(2026, 12, 1, 15, 0),
+                ScheduleStatus.DRAFT, false, 1, 0, 0.0,
+                List.of(new OptimizationStepDto("COMPLETED", 0, 1, 0, 0.0)),
+                List.of(new ProposedAssignmentDto("1", "2026-06-15_10:00", "SALLE-A2", "PROF-01", "PROF-02", "PROF-09")),
+                1,
+                List.of(move)
+        );
+        when(scheduleWorkflowService.runOptimization()).thenReturn(response);
+
+        mockMvc.perform(post("/api/v1/schedules/optimization-runs"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.movedCount").value(1))
+                .andExpect(jsonPath("$.moves[0].requestId").value(1))
+                .andExpect(jsonPath("$.moves[0].studentMatricule").value("ETU-2026-001"))
+                .andExpect(jsonPath("$.moves[0].oldSlotCode").value("2026-06-15_09:00"))
+                .andExpect(jsonPath("$.moves[0].newSlotCode").value("2026-06-15_10:00"))
+                .andExpect(jsonPath("$.moves[0].oldRapporteurCode").value("PROF-03"))
+                .andExpect(jsonPath("$.moves[0].newRapporteurCode").value("PROF-09"));
+    }
+
+    @Test
+    void postOptimizationRuns_withNineArgConstructor_shouldDefaultMovedCountToZeroAndEmptyMoves() throws Exception {
+        OptimizationRunResponseDto response = new OptimizationRunResponseDto(
+                3L, LocalDateTime.of(2026, 12, 1, 15, 0),
+                ScheduleStatus.DRAFT, false, 1, 0, 0.0,
+                List.of(),
+                List.of(new ProposedAssignmentDto("1", "2026-06-15_09:00", "SALLE-A1", "PROF-01", "PROF-02", "PROF-03"))
+        );
+        when(scheduleWorkflowService.runOptimization()).thenReturn(response);
+
+        mockMvc.perform(post("/api/v1/schedules/optimization-runs"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.movedCount").value(0))
+                .andExpect(jsonPath("$.moves").isEmpty());
     }
 }

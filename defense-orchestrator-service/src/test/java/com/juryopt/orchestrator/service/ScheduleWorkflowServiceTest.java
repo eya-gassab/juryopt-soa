@@ -25,6 +25,7 @@ import com.juryopt.orchestrator.domain.DefenseStatus;
 import com.juryopt.orchestrator.domain.ScheduleStatus;
 import com.juryopt.orchestrator.domain.Teacher;
 import com.juryopt.orchestrator.domain.TeacherUnavailability;
+import com.juryopt.orchestrator.dto.MoveDto;
 import com.juryopt.orchestrator.dto.OptimizationRunResponseDto;
 import com.juryopt.orchestrator.dto.ProposedAssignmentDto;
 import com.juryopt.orchestrator.dto.SchedulePublicationResponseDto;
@@ -329,6 +330,149 @@ class ScheduleWorkflowServiceTest {
                 .hasMessageContaining("jury est incomplet");
 
         verifyNoInteractions(registrarSoapClient);
+    }
+
+    // ---------- Nouveaux tests replanification stable & moves ----------
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void runOptimization_forScheduledDefense_shouldSendPreferredSlotRoomAndComposedRolesOnly() {
+        DefenseRequest scheduled = new DefenseRequest(
+                "ETU-2026-001", "Étudiant 1", "Sujet 1",
+                "PROF-01", "PROF-02", "PROF-03", DefenseStatus.SCHEDULED
+        );
+        scheduled.setAssignedSlotCode("2026-12-08_09:00");
+        scheduled.setAssignedRoomCode("SALLE-A1");
+        scheduled.setPresidentComposed(false);
+        scheduled.setRapporteurComposed(true);
+        ReflectionTestUtils.setField(scheduled, "id", 1L);
+
+        DefenseRequest eligible = new DefenseRequest(
+                "ETU-2026-002", "Étudiant 2", "Sujet 2",
+                "PROF-04", null, null, DefenseStatus.ELIGIBLE
+        );
+        ReflectionTestUtils.setField(eligible, "id", 2L);
+
+        DefenseSlot slot1 = new DefenseSlot("2026-12-08_09:00", "SALLE-A1", true);
+        DefenseSlot slot2 = new DefenseSlot("2026-12-08_10:00", "SALLE-A2", true);
+        Teacher t1 = new Teacher("PROF-01", "Prof 1", null);
+
+        when(defenseRepository.findByStatusInOrderByIdAsc(List.of(DefenseStatus.ELIGIBLE, DefenseStatus.SCHEDULED)))
+                .thenReturn(List.of(scheduled, eligible));
+        when(slotRepository.findByAvailableTrueOrderByIdAsc()).thenReturn(List.of(slot1, slot2));
+        when(teacherRepository.findAllByOrderByCodeAsc()).thenReturn(List.of(t1));
+        when(teacherUnavailabilityRepository.findAll()).thenReturn(List.of());
+        when(defenseRepository.findByStatusOrderByIdAsc(DefenseStatus.PUBLISHED)).thenReturn(List.of());
+
+        OptimizationResult optResult = new OptimizationResult(
+                false, 2, 0, 0.0, List.of(),
+                List.of(
+                        new ProposedAssignmentDto("1", "2026-12-08_09:00", "SALLE-A1", "PROF-01", "PROF-02", "PROF-03"),
+                        new ProposedAssignmentDto("2", "2026-12-08_10:00", "SALLE-A2", "PROF-04", "PROF-05", "PROF-06")
+                )
+        );
+        when(optimizerGrpcClient.optimizeSchedule(any(), any(), any())).thenReturn(optResult);
+        when(persistenceService.saveOptimizationResult(any(), any(), eq(ScheduleStatus.DRAFT), anyInt(), anyInt(), anyDouble()))
+                .thenReturn(buildSchedule(12L, ScheduleStatus.DRAFT, 2, 0));
+
+        workflowService.runOptimization();
+
+        ArgumentCaptor<List<DefenseInput>> defensesCaptor = ArgumentCaptor.forClass(List.class);
+        verify(optimizerGrpcClient).optimizeSchedule(defensesCaptor.capture(), any(), any());
+
+        assertThat(defensesCaptor.getValue())
+                .containsExactly(
+                        new DefenseInput("1", "PROF-01", "PROF-02", "",
+                                "2026-12-08_09:00", "SALLE-A1", "", "PROF-03"),
+                        new DefenseInput("2", "PROF-04", "", "",
+                                "", "", "", "")
+                );
+    }
+
+    @Test
+    void runOptimization_whenScheduledDefenseChangesSlotOrJury_shouldReturnMoveDetailsBeforeSaving() {
+        DefenseRequest scheduled = buildScheduledDefense(1L, "ETU-2026-001", "CLR-11111111");
+        DefenseSlot slot = new DefenseSlot("2026-06-15_10:00", "SALLE-A2", true);
+
+        when(defenseRepository.findByStatusInOrderByIdAsc(List.of(DefenseStatus.ELIGIBLE, DefenseStatus.SCHEDULED)))
+                .thenReturn(List.of(scheduled));
+        when(slotRepository.findByAvailableTrueOrderByIdAsc()).thenReturn(List.of(slot));
+        when(teacherRepository.findAllByOrderByCodeAsc()).thenReturn(List.of());
+
+        OptimizationResult optResult = new OptimizationResult(
+                false, 1, 0, 0.0, List.of(),
+                List.of(new ProposedAssignmentDto("1", "2026-06-15_10:00", "SALLE-A2", "PROF-01", "PROF-02", "PROF-09"))
+        );
+        when(optimizerGrpcClient.optimizeSchedule(any(), any(), any())).thenReturn(optResult);
+
+        // Simule la mutation en place effectuée par saveOptimizationResult
+        when(persistenceService.saveOptimizationResult(any(), any(), eq(ScheduleStatus.DRAFT), anyInt(), anyInt(), anyDouble()))
+                .thenAnswer(inv -> {
+                    scheduled.setAssignedSlotCode("2026-06-15_10:00");
+                    scheduled.setAssignedRoomCode("SALLE-A2");
+                    scheduled.setRapporteurCode("PROF-09");
+                    return buildSchedule(13L, ScheduleStatus.DRAFT, 1, 0);
+                });
+
+        OptimizationRunResponseDto response = workflowService.runOptimization();
+
+        assertThat(response.movedCount()).isEqualTo(1);
+        assertThat(response.moves())
+                .containsExactly(new MoveDto(
+                        1L, "ETU-2026-001",
+                        "2026-06-15_09:00", "SALLE-A1",
+                        "2026-06-15_10:00", "SALLE-A2",
+                        "PROF-02", "PROF-02",
+                        "PROF-03", "PROF-09"
+                ));
+    }
+
+    @Test
+    void runOptimization_whenScheduledDefenseUnchanged_shouldReturnZeroMoves() {
+        DefenseRequest scheduled = buildScheduledDefense(1L, "ETU-2026-001", "CLR-11111111");
+        DefenseSlot slot = new DefenseSlot("2026-06-15_09:00", "SALLE-A1", true);
+
+        when(defenseRepository.findByStatusInOrderByIdAsc(List.of(DefenseStatus.ELIGIBLE, DefenseStatus.SCHEDULED)))
+                .thenReturn(List.of(scheduled));
+        when(slotRepository.findByAvailableTrueOrderByIdAsc()).thenReturn(List.of(slot));
+        when(teacherRepository.findAllByOrderByCodeAsc()).thenReturn(List.of());
+
+        OptimizationResult optResult = new OptimizationResult(
+                false, 1, 0, 0.0, List.of(),
+                List.of(new ProposedAssignmentDto("1", "2026-06-15_09:00", "SALLE-A1", "PROF-01", "PROF-02", "PROF-03"))
+        );
+        when(optimizerGrpcClient.optimizeSchedule(any(), any(), any())).thenReturn(optResult);
+        when(persistenceService.saveOptimizationResult(any(), any(), eq(ScheduleStatus.DRAFT), anyInt(), anyInt(), anyDouble()))
+                .thenReturn(buildSchedule(14L, ScheduleStatus.DRAFT, 1, 0));
+
+        OptimizationRunResponseDto response = workflowService.runOptimization();
+
+        assertThat(response.movedCount()).isZero();
+        assertThat(response.moves()).isEmpty();
+    }
+
+    @Test
+    void runOptimization_forEligibleDefense_shouldNotCountAsMove() {
+        DefenseRequest eligible = buildDefense(1L, "ETU-2026-001", DefenseStatus.ELIGIBLE, "CLR-11111111");
+        DefenseSlot slot = new DefenseSlot("2026-06-15_09:00", "SALLE-A1", true);
+
+        when(defenseRepository.findByStatusInOrderByIdAsc(List.of(DefenseStatus.ELIGIBLE, DefenseStatus.SCHEDULED)))
+                .thenReturn(List.of(eligible));
+        when(slotRepository.findByAvailableTrueOrderByIdAsc()).thenReturn(List.of(slot));
+        when(teacherRepository.findAllByOrderByCodeAsc()).thenReturn(List.of());
+
+        OptimizationResult optResult = new OptimizationResult(
+                false, 1, 0, 0.0, List.of(),
+                List.of(new ProposedAssignmentDto("1", "2026-06-15_09:00", "SALLE-A1", "PROF-01", "PROF-02", "PROF-03"))
+        );
+        when(optimizerGrpcClient.optimizeSchedule(any(), any(), any())).thenReturn(optResult);
+        when(persistenceService.saveOptimizationResult(any(), any(), eq(ScheduleStatus.DRAFT), anyInt(), anyInt(), anyDouble()))
+                .thenReturn(buildSchedule(15L, ScheduleStatus.DRAFT, 1, 0));
+
+        OptimizationRunResponseDto response = workflowService.runOptimization();
+
+        assertThat(response.movedCount()).isZero();
+        assertThat(response.moves()).isEmpty();
     }
 
     private void stubMarkPublishedAndReserveSlot() {

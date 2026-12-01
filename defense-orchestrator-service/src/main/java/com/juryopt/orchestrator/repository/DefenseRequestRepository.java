@@ -26,4 +26,7 @@ public interface DefenseRequestRepository extends JpaRepository<DefenseRequest, 
     List<DefenseRequest> findByStatusInOrderByIdAsc(Collection<DefenseStatus> statuses);
 
     List<DefenseRequest> findByStatusOrderByIdAsc(DefenseStatus status);
+
+    List<DefenseRequest> findByStatusAndAssignedSlotCode(DefenseStatus status, String assignedSlotCode);
 }
+

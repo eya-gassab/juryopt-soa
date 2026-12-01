@@ -650,9 +650,7 @@ components:
   schemas:
     DefenseRequestDto:
       required:
-      - presidentCode
       - projectTitle
-      - rapporteurCode
       - studentMatricule
       - supervisorCode
       type: object
@@ -681,10 +679,12 @@ components:
         presidentCode:
           pattern: "^PROF-\\d{2,4}$"
           type: string
+          nullable: true
           example: PROF-02
         rapporteurCode:
           pattern: "^PROF-\\d{2,4}$"
           type: string
+          nullable: true
           example: PROF-03
     DefenseResponseDto:
       type: object
@@ -954,6 +954,30 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PublishedDefenseDto"
+    MoveDto:
+      type: object
+      properties:
+        requestId:
+          type: integer
+          format: int64
+        studentMatricule:
+          type: string
+        oldSlotCode:
+          type: string
+        oldRoomCode:
+          type: string
+        newSlotCode:
+          type: string
+        newRoomCode:
+          type: string
+        oldPresidentCode:
+          type: string
+        newPresidentCode:
+          type: string
+        oldRapporteurCode:
+          type: string
+        newRapporteurCode:
+          type: string
     OptimizationRunResponseDto:
       type: object
       properties:
@@ -988,6 +1012,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProposedAssignmentDto"
+        movedCount:
+          type: integer
+          format: int32
+        moves:
+          type: array
+          items:
+            $ref: "#/components/schemas/MoveDto"
     OptimizationStepDto:
       type: object
       properties:
